@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowSettings
 import ImageFlowUI
 
 /// What looks for updates, by a schedule of its own and when asked, and installs them: Sparkle (mac/Sources/App/SparkleUpdater.swift), or a stand-in for tests. It tells the `AppUpdater`

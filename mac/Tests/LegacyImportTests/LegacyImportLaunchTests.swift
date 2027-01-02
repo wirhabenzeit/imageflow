@@ -1,5 +1,5 @@
 import ImageFlowLibrary
-import ImageFlowSyncSetup
+import ImageFlowSettings
 import ImageFlowUI
 import XCTest
 @testable import ImageFlowLegacyImport
@@ -54,6 +54,36 @@ final class LegacyImportLaunchTests: XCTestCase {
         let third = launch()
         XCTAssertEqual(third.settings.appearance, .system)
         XCTAssertEqual(third.recents.books, [])
+    }
+
+    /// In the user's own folder the preferences go on into the defaults. Cut off between the two, the next start finds the file and copies them, and imports nothing again.
+    func testThePreferencesOfTheElectronAppReachTheDefaults() throws {
+        try leaveElectron()
+        let name = "ch.wirhabenzeit.imageflow.tests." + UUID().uuidString, defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            defaults.synchronize()
+            try? FileManager.default.removeItem(at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(name).plist"))
+        }
+        // As if the app had been killed after the file was written.
+        try ElectronSettings.takeOver(into: NativeSettings(userData: folder))
+        XCTAssertNil(defaults.object(forKey: "appearance"))
+        for _ in 0..<2 {
+            let settings = NativeSettings(userData: folder, defaults: defaults)
+            importer.importSettings(into: settings) { _ in }
+            XCTAssertEqual([settings.appearance == .dark, settings.updateChannel == .stable, settings.sync == .iCloud], [true, true, true])
+            XCTAssertEqual(defaults.string(forKey: "appearance"), "dark")
+            XCTAssertEqual(importer.leftOver(books: false), ["recents"])
+        }
+        // And in one go, for another user of the Mac.
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("preferences.json"))
+        try FileManager.default.removeItem(at: record.folder)
+        defaults.removePersistentDomain(forName: name)
+        let settings = NativeSettings(userData: folder, defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: "preferencesVersion"), "nothing was chosen yet")
+        importer.importSettings(into: settings) { _ in }
+        XCTAssertEqual(defaults.string(forKey: "appearance"), "dark")
+        XCTAssertEqual(settings.sync, .iCloud)
     }
 
     /// Killed after the settings and before the recent books: the next start does the rest, and not the settings again.

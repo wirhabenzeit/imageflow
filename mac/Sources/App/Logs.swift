@@ -1,4 +1,6 @@
 import AppKit
+import ImageFlowAppSupport
+import ImageFlowSettings
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -127,9 +129,12 @@ final class SyncLogger {
 }
 
 extension NativeSettings {
-    /// Those of this app: what is wrong with the file is in `app.log`.
-    static func ofApp(_ folder: URL) -> NativeSettings {
-        NativeSettings(userData: folder) { problem in
+    /// Those of a launch. In the user's own folder the preferences are in the defaults of this app, by its bundle ID, so a development build has its own. An app that was given a folder
+    /// keeps all of it there.
+    static func ofApp(_ launch: DocumentLaunch) -> NativeSettings { ofApp(launch.settings, defaults: launch.hasOwnFolder || launch.settings != launch.userData ? nil : .standard) }
+    /// What is wrong with the file is in `app.log`.
+    static func ofApp(_ folder: URL, defaults: UserDefaults? = nil) -> NativeSettings {
+        NativeSettings(userData: folder, defaults: defaults) { problem in
             Logs.tell(problem)
             Task { @MainActor in Logs.app(problem) }
         }

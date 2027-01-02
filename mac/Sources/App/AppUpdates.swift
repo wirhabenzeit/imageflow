@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowConcurrency
+import ImageFlowSettings
 import ImageFlowSyncSetup
 import ImageFlowUI
 import ImageFlowUpdates

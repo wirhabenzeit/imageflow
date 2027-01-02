@@ -1,6 +1,6 @@
 import os
 import XCTest
-@testable import ImageFlowSyncSetup
+@testable import ImageFlowSettings
 
 /// The settings are kept in memory while their file stays the same: that nobody can tell, whoever writes it.
 final class NativeSettingsCachingTests: XCTestCase {

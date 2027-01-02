@@ -13,6 +13,7 @@
       <Testables>
          <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="1F1000000000000000000079" BuildableName="ImageFlowAppTests.xctest" BlueprintName="ImageFlowAppTests" ReferencedContainer="container:ImageFlow.xcodeproj"/></TestableReference>
          <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="UITests" BuildableName="UITests" BlueprintName="UITests" ReferencedContainer="container:"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="SettingsTests" BuildableName="SettingsTests" BlueprintName="SettingsTests" ReferencedContainer="container:"/></TestableReference>
          <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="UpdatesTests" BuildableName="UpdatesTests" BlueprintName="UpdatesTests" ReferencedContainer="container:"/></TestableReference>
          <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="CanvasTests" BuildableName="CanvasTests" BlueprintName="CanvasTests" ReferencedContainer="container:"/></TestableReference>
          <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="PhotosTests" BuildableName="PhotosTests" BlueprintName="PhotosTests" ReferencedContainer="container:"/></TestableReference>

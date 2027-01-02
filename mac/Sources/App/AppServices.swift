@@ -3,6 +3,7 @@ import ImageFlowAppSupport
 import ImageFlowOpenBook
 import ImageFlowPhotosLibrary
 import ImageFlowPictures
+import ImageFlowSettings
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSchedule
 import ImageFlowTemplateCompiler
@@ -13,6 +14,8 @@ import ImageFlowUI
 @MainActor
 struct AppServices {
     let launch: DocumentLaunch, options: LaunchOptions
+    /// What the user has chosen. The only one of the app: whoever needs it is given it.
+    let settings: NativeSettings
     let ports: AppPorts, otherApps: OtherApps, windows: WindowServices, caches: AppCaches
     /// Apple Photos, Lightroom Classic and the previews of the pictures: where they are kept.
     let pictures: PicturePlaces
@@ -91,7 +94,7 @@ extension AppServices {
         #endif
         let ports = AppPorts(.live, isAttended: true), lightroom = resources.map(LightroomApp.init(resources:))
         return AppServices(
-            launch: launch, options: options, ports: ports,
+            launch: launch, options: options, settings: .ofApp(launch), ports: ports,
             otherApps: OtherApps(agents: .ofUser, lightroom: lightroom, claude: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") },
                                  open: { _ = try await NSWorkspace.shared.open([$0], withApplicationAt: $1, configuration: NSWorkspace.OpenConfiguration()) }),
             windows: WindowServices(ports: ports, preferences: PanelPreferences(.standard), photos: SystemPhotos.library(), lightroom: lightroom, previews: .init(folder: caches.folder("previews")), trash: trash,

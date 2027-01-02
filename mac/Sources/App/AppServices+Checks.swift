@@ -5,6 +5,7 @@ import ImageFlowAppSupport
 import ImageFlowOpenBook
 import ImageFlowPhotosLibrary
 import ImageFlowPictures
+import ImageFlowSettings
 import ImageFlowSyncSchedule
 import ImageFlowUI
 import Synchronization
@@ -43,7 +44,7 @@ extension AppServices {
         // Checks need not wait a minute each time.
         if let poll = run["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
         return AppServices(
-            launch: launch, options: options, ports: ports,
+            launch: launch, options: options, settings: .ofApp(launch.settings), ports: ports,
             otherApps: OtherApps(agents: agents, lightroom: lightroom, claude: { agents.application(of: .claude) }, open: { file, _ in record.note(file.path) }),
             windows: WindowServices(
                 ports: ports, preferences: PanelPreferences(), photos: FakePhotosLibrary.chosen(by: run.environment) ?? SystemPhotos.library(asksForAccess: false), lightroom: nil,

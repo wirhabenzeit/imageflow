@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBookPages
 import ImageFlowOpenBook
 import ImageFlowPageChannel
+import ImageFlowSettings
 import ImageFlowWebPages
 import WebKit
 

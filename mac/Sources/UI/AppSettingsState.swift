@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowLibrary
+import ImageFlowSettings
 import ImageFlowSyncSetup
 import Observation
 

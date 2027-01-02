@@ -43,7 +43,7 @@ agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private
 - `Sources/AgentLink` (`ImageFlowAgentLink`) is both ends of the connection, without AppKit. The connection file and the messages are those of the Electron app:
   bridges of the Electron app reach this app too, and the helper that one. Once connected, the helper serves the tools as the app describes them, and
   tells its agent when they differ from its own.
-- `AgentAccess` in the app has the switch and answers the tools. The switch is kept in `preferences.json`, apart from the Electron app's, in the folder that `--user-data`
+- `AgentAccess` in the app has the switch and answers the tools. The switch is kept in `preferences.json` and not in the user's defaults, which would not say that turning it off was not saved ([0021](../../decisions/0021-what-is-kept-where.md)), apart from the Electron app's, in the folder that `--user-data`
   names. `mcp-connection.json` is there while the app listens; the app that listens first has it.
 
 The SDK reads arguments into dictionaries, without the order of their keys, and refuses half characters and deep nesting without a word an agent can use.

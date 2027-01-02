@@ -1,3 +1,4 @@
+import ImageFlowSettings
 import XCTest
 @testable import ImageFlowBook
 import ImageFlowBookCore

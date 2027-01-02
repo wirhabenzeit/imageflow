@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowSettings
 import ImageFlowUI
 
 /// Where the signed appcast of a channel is. Sparkle reads it and chooses from it; scripts/generate-update-feeds.mjs publishes it (docs/development/native-release.md, Updates).

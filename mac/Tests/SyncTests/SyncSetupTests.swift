@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageFlowSettings
 import ImageIO
 import XCTest
 @testable import ImageFlowBook

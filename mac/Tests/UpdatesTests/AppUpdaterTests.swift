@@ -1,4 +1,5 @@
 import CryptoKit
+import ImageFlowSettings
 import ImageFlowUI
 import XCTest
 @testable import ImageFlowUpdates

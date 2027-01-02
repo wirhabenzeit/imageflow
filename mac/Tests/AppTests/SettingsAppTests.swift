@@ -1,6 +1,7 @@
 #if canImport(ImageFlow)
 import AppKit
 @testable import ImageFlow
+import ImageFlowSettings
 import ImageFlowSyncSetup
 import ImageFlowUI
 import ImageFlowUpdates
@@ -30,12 +31,12 @@ final class SettingsAppTests: AppTestCase {
         try await super.tearDown()
     }
 
-    private func make(_ prepare: (NativeSettings) throws -> Void = { _ in }) throws -> Made {
-        let userData = folder.appendingPathComponent("settings", isDirectory: true), kept = NativeSettings.ofApp(userData), setup = try XCTUnwrap(controller.setup)
+    private func make(defaults: UserDefaults? = nil, _ prepare: (NativeSettings) throws -> Void = { _ in }) throws -> Made {
+        let userData = folder.appendingPathComponent("settings", isDirectory: true), kept = NativeSettings.ofApp(userData, defaults: defaults), setup = try XCTUnwrap(controller.setup)
         try prepare(kept)
         let templates = AppTemplates(userData, engine: setup.engine, caches: services.caches, trash: services.trashTemplate)
-        let sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncTiming(), compiled: services.caches.compiledTemplates) { templates }
-        let agents = AgentAccess(userData, controller) { templates }, updates = AppUpdates(kept, services.updates)
+        let sync = AppSync(userData, kept, engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncTiming(), compiled: services.caches.compiledTemplates) { templates }
+        let agents = AgentAccess(userData, kept, controller) { templates }, updates = AppUpdates(kept, services.updates)
         agents.start()
         updates.start()
         let made = Made(window: SettingsWindow(agents, sync, updates.state, userData: userData, pictures: nil, isShowingBooksWithWebKit: false, services: services), kept: kept, sync: sync, agents: agents, updates: updates)
@@ -77,6 +78,39 @@ final class SettingsAppTests: AppTestCase {
         made.state.press("System", in: .general)
         XCTAssertNil(NSApp.appearance)
         XCTAssertNil(try written()["appearance"], "The system's is what there is without a choice")
+    }
+
+    /// What was not kept is not shown either: the app, the pane and the next launch have the same, in the user's defaults as in a folder of its own.
+    func testAnAppearanceThatIsNotKeptIsNotApplied() async throws {
+        final class Refusing: UserDefaults {
+            var values: [String: Any] = [:], isStuck = false
+            override func object(forKey name: String) -> Any? { values[name] }
+            override func integer(forKey name: String) -> Int { values[name] as? Int ?? 0 }
+            override func set(_ value: Any?, forKey name: String) { if !isStuck { values[name] = value } }
+            override func removeObject(forKey name: String) { if !isStuck { values[name] = nil } }
+        }
+        let defaults = Refusing(), userData = folder.appendingPathComponent("settings", isDirectory: true)
+        for isFile in [false, true] {
+            let user = Answers(), made = try make(defaults: isFile ? nil : defaults) { try $0.set(appearance: .dark) }
+            made.window.window?.orderFront(nil)
+            XCTAssertTrue(made.state.press("Dark", in: .general))
+            defaults.isStuck = true
+            // A full disk, say: what is there can be read, and nothing written.
+            if isFile { try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: userData.path) }
+            try await user.whileAsked {
+                made.state.press("Light", in: .general)
+                try await wait(for: "the user is told") { !user.alerts.isEmpty }
+            }
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: userData.path)
+            XCTAssertEqual(NSApp.appearance?.name, .darkAqua)
+            XCTAssertEqual(made.state.choices.appearance, .dark)
+            let next = NativeSettings.ofApp(userData, defaults: isFile ? nil : defaults)
+            XCTAssertEqual(next.appearance, .dark)
+            made.window.close()
+            made.agents.stop()
+            await made.sync.stop()
+        }
+        self.made = nil
     }
 
     func testUpdatesShowWhatWasChosenAndThatADevelopmentBuildHasNone() throws {

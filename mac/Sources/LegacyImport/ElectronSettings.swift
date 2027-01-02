@@ -1,6 +1,6 @@
 import Foundation
 import ImageFlowLibrary
-import ImageFlowSyncSetup
+import ImageFlowSettings
 
 /// The settings of the Electron app (`settings.json` beside this app's own), of which this app begins with what it has a setting for.
 enum ElectronSettings {
@@ -21,6 +21,8 @@ enum ElectronSettings {
         if let sync = sync(old) { mine["sync"] = sync }
         // Also when there was nothing to take: what is changed in the other app later is no longer looked at.
         try settings.update { $0 = mine }
+        // This app keeps some of it elsewhere. What is cut off here goes on with the next start, which finds the file.
+        settings.migrate()
         return mine.keys.sorted()
     }
 

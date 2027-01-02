@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowConcurrency
 import ImageFlowLibrary
-import ImageFlowSyncSetup
+import ImageFlowSettings
 
 /// Takes over what the Electron app (ImageFlow 1.0 and 1.1) left on this Mac. It is the one door: the app calls `atLaunch` once, and the store asks for the rest when a
 /// book is opened (`FormerApp`, through `locations`). Nothing else in the app reads that app's data.

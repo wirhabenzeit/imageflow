@@ -2,6 +2,7 @@
 // compiles these files into itself, but not into a release (mac/Config/Release.xcconfig).
 #if !IMAGEFLOW_RELEASE
 import ImageFlowLibrary
+import ImageFlowSettings
 import ImageFlowSyncSetup
 import ImageFlowUI
 

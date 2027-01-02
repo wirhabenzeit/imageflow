@@ -60,9 +60,10 @@ placeholder.
 | `Sources/BookCheck` | `ImageFlowBookCheck`: what is said of what pages found: the report and the rows of the Book check, the question and the notice of an export, and the findings that agents are told (see [The automatic Book check](documents-and-window.md#the-automatic-book-check)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes (see [The edit queue](document-core.md#the-edit-queue)). |
 | `Sources/Sync` | `ImageFlowSync`: the storage that books sync through and the engine that syncs an open book, in Swift (see [The sync storage](sync.md#the-sync-storage) and [The sync engine](sync.md#the-sync-engine)). |
-| `Sources/Sync/CloudKit` | `ImageFlowSyncCloudKit`: the store of iCloud, and `SyncConnection`, the one place that chooses it. The settings (`ImageFlowSyncSetup`), their views and the agents' tools are without CloudKit. |
+| `Sources/Sync/CloudKit` | `ImageFlowSyncCloudKit`: the store of iCloud, and `SyncConnection`, the one place that chooses it. The settings (`ImageFlowSettings`), their views and the agents' tools are without CloudKit. |
 | `Sources/SyncSchedule` | `ImageFlowSyncSchedule`: when books sync, what the user can do about it, and how it stands, without any UI (see [When books sync](sync.md#when-books-sync)). |
-| `Sources/SyncSetup` | `ImageFlowSyncSetup`: what sync is set to and through what it goes, and how a status is said, in the status bar and the menu (see [Sync in the app](sync.md#sync-in-the-app)). |
+| `Sources/Settings` | `ImageFlowSettings`: what the user has chosen, each choice by name and where it is kept (`NativeSettings`, [0021](../../decisions/0021-what-is-kept-where.md)). It depends on no other module. |
+| `Sources/SyncSetup` | `ImageFlowSyncSetup`: how a status is said, in the status bar and the menu (see [Sync in the app](sync.md#sync-in-the-app)). |
 | `Sources/Agents` | `ImageFlowAgents`: the tools agents may call, and which arguments they take (see [The agent contract](agents.md#the-agent-contract)). |
 | `Sources/AgentTools` | `ImageFlowAgentTools`: what the tools do with an open book, without its window (see [Agent access](agents.md#agent-access)). |
 | `Sources/AgentLink` | `ImageFlowAgentLink`: the connection between the app and its helper for agents (see [Agent access](agents.md#agent-access)). |
