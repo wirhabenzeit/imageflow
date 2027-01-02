@@ -274,7 +274,7 @@ private struct AssetChipButton: View {
                 .padding(.vertical, 2)
         }
         .buttonStyle(.plain)
-        .background(Color.primary.opacity(0.08), in: Capsule())
+        .quietGround(.primary.opacity(0.08), in: Capsule())
         .fixedSize()
         .help(chip.title)
         .accessibilityLabel("Remove filter: " + chip.title)

@@ -11,17 +11,22 @@ struct AccessibilityTree {
         var isOn: Bool { value == "1" }
     }
     private(set) var elements: [Element] = []
+    /// The view itself, in the coordinates of the elements.
+    let bounds: CGRect, window: NSWindow
 
-    init(_ view: some View, size: CGSize = CGSize(width: 900, height: 500)) {
+    init(_ view: some View, size: CGSize = CGSize(width: 900, height: 500), appearance: NSAppearance.Name? = nil) {
         // SwiftUI has no elements until something asks for them as VoiceOver does.
         let ask = Selector(("accessibilitySetValue:forAttribute:"))
         if NSApplication.shared.responds(to: ask) { NSApp.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.appearance = appearance.flatMap(NSAppearance.init(named:))
+        bounds = window.frame
         window.contentView = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         window.layoutIfNeeded()
         let end = Date() + 2
-        repeat { RunLoop.main.run(until: Date() + 0.05); elements = window.contentView.map(Self.inside) ?? [] } while elements.isEmpty && Date() < end
+        let content = window.contentView
+        repeat { RunLoop.main.run(until: Date() + 0.05); elements = content.map(Self.inside) ?? [] } while elements.isEmpty && Date() < end
     }
     subscript(label: String) -> Element? { elements.first { $0.label == label } }
 
@@ -29,7 +34,8 @@ struct AccessibilityTree {
     private static func inside(_ parent: NSObject) -> [Element] {
         (parent.value(forKey: "accessibilityChildren") as? [NSObject] ?? []).flatMap { child in
             func get(_ key: String) -> Any? { child.value(forKey: key) }
-            let label = (get("accessibilityLabel") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? get("accessibilityTitle") as? String ?? ""
+            func words(_ key: String) -> String { get(key) as? String ?? (get(key) as? NSAttributedString)?.string ?? "" }
+            let label = words("accessibilityLabel").isEmpty ? words("accessibilityTitle") : words("accessibilityLabel")
             let element = Element(role: get("accessibilityRole") as? String ?? "", label: label, value: get("accessibilityValue").map { "\($0)" }, isSelected: get("accessibilitySelected") as? Bool ?? false,
                                   isEnabled: get("accessibilityEnabled") as? Bool ?? true, frame: (get("accessibilityFrame") as? NSValue)?.rectValue ?? .zero,
                                   actions: (get("accessibilityCustomActions") as? [NSAccessibilityCustomAction])?.map(\.name) ?? [])

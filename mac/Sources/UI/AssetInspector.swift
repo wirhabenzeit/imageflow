@@ -219,7 +219,7 @@ public struct AssetInspectorView: View {
                 Button("Show the Sheet’s Settings", systemImage: "xmark") { model.onClose?() }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).help("Show the settings of the sheet")
             }
-            .frame(height: 26)
+            .frame(minHeight: 26)
             Text(item.name).font(.headline).lineLimit(3).textSelection(.enabled).help(item.path ?? item.fileName)
             Text(AssetFilter.sourceTitle(item.provider ?? .package) + (item.name == item.fileName ? "" : " · " + item.fileName)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(item.path ?? item.fileName)
             if item.isOutOfDate { note("Lightroom Classic has a newer version of this photo.", "arrow.triangle.2.circlepath", .secondary) }

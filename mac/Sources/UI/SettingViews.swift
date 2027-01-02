@@ -227,6 +227,8 @@ private struct SettingTextField: View {
     var body: some View {
         TextField(state.field.label, text: $state.text, prompt: state.field.parameter.placeholder.map { Text($0) }, axis: isMultiline ? .vertical : .horizontal)
             .labelsHidden()
+            // A field whose label is hidden has no name, and its prompt is not one.
+            .accessibilityLabel(state.field.label)
             .textFieldStyle(.roundedBorder)
             .lineLimit(isMultiline ? 3 ... 8 : 1 ... 1)
             .focused($isFocused)

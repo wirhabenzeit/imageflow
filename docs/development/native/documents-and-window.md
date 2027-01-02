@@ -232,6 +232,13 @@ A command has one selector and one owner. The menu bar finds the owner through `
 What is chosen, on or off is a state of the control, not a symbol or a colour in its label: a `Toggle` or a `Picker` in a menu, `.toggleStyle(.button)` in a bar, and `accessibleToggle` or the trait `.isSelected` for a control that draws its state itself. `ControlStateTests` reads it as VoiceOver gets it (`AccessibilityTree`).
 The edge above the asset strip is a splitter for VoiceOver (`PanelEdgeView`): it has a value, and is moved by steps, or by the arrow keys where Tab goes to every control.
 
+#### Words, widths and contrast
+
+- **Width.** A bar shows the first of its rows that fits (`ViewThatFits`), and what it leaves out is in its menu: the settings of an element behind *More*, the turns, *Reset Crop* and *Caption…* of a photo in *More photo actions*. `EditBarController` has the state and the commands, `EditBarContentView` the rows.
+- **Text.** Text styles, or `@ScaledMetric` where a tile works out its own places. A line of a panel has a least height, not a fixed one. The bars, which have one height, follow larger text as far as `compactTextSize`; what opens from them follows all the way. macOS draws all text styles at one size, so larger text is seen on an iPad only.
+- **Increase Contrast.** The system's colours and controls follow by themselves. What draws its own ground takes `quietGround` or `choiceGround`, which give it an edge. The guides keep the colours they have in print and get a white border.
+- **`PreviewSample`** has the bars and panels in states that are hard to fit, for Xcode's previews and for `PanelLayoutTests`, which looks for controls that are cut off, covered or without a name. `TEST_RUNNER_IMAGEFLOW_PANEL_PICTURES=<folder>` makes that test write pictures of them. Glass is missing in those.
+
 ### Commands about spreads
 
 Every one is a `SpreadCommand` with the IDs of its sheets, never their places: another window, a sync or an agent may order the sheets anew while a menu is open or a drag is under way. A move names the sheet it goes behind.

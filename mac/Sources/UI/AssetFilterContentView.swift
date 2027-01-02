@@ -75,11 +75,7 @@ public struct AssetFilterContentView: View {
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(selected ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: .rect(cornerRadius: 5))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 5)
-                                        .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1)
-                                }
+                                .choiceGround(isSelected: selected, .secondary.opacity(0.12), in: .rect(cornerRadius: 5))
                             }
                             .buttonStyle(.plain)
                             .fixedSize()

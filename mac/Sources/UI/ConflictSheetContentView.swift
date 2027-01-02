@@ -155,11 +155,7 @@ public struct ConflictSheetContentView: View {
             Text(title)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
-                .background(isSelected ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.1), in: .rect(cornerRadius: 6))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: isSelected ? 1.5 : 1)
-                }
+                .choiceGround(isSelected: isSelected, .secondary.opacity(0.1), edge: .secondary.opacity(0.25), width: 1.5, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -215,12 +211,8 @@ public struct ConflictSheetContentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .frame(height: 44)
-            .background(isSelected ? Color.accentColor.opacity(0.14) : Color.textGround, in: .rect(cornerRadius: 6))
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: isSelected ? 2 : 1)
-            }
+            .frame(minHeight: 44)
+            .choiceGround(isSelected: isSelected, .textGround, edge: .secondary.opacity(0.35), width: 2, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
         .help(value)

@@ -32,7 +32,7 @@ public struct ExportQuestionView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 28))
+                    .font(.largeTitle)
                     .foregroundStyle(.yellow)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 8) {
