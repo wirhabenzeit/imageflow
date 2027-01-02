@@ -58,8 +58,7 @@ final class AssetStripModelTests: XCTestCase {
     }
 
     func testEachBookHasItsOwnViewSettings() {
-        let books = ["first", "second"].map { $0 + "-" + UUID().uuidString }
-        defer { for book in books { UserDefaults.standard.removeObject(forKey: "AssetStrip.view." + book) } }
+        let books = ["first", "second"]
         let model = AssetStripModel()
         model.apply(AssetState(photos: [], texts: [], book: books[0]))
         model.updateView { $0.photoSort = .name }

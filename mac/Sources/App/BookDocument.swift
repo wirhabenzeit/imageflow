@@ -16,13 +16,18 @@ import Synchronization
 @MainActor
 struct DocumentSetup {
     let engine: any EditorEngine
-    let options: LaunchOptions
+    /// Where the windows have their files of this run.
+    let work: URL
     let locations: @Sendable (URL) -> BookLocations
     /// The books are disposable copies.
     let areCopies: Bool
     /// Apple Photos, Lightroom Classic and the previews, one set for all books.
     let pictures: PictureLibraries?
     let sync: AppSync
+    /// What its windows have in common with those of other books, and what can be made again.
+    let windows: WindowServices, caches: AppCaches
+    /// Changes what the pages of a book are answered (`AppServices`).
+    let changesPages: PageAnswerFilter?
     let recents: RecentBooks
     /// The store of a book that is opened for the texts that are typed on its sheets and not in it yet.
     let drafts: @MainActor () -> BookDrafts
@@ -62,6 +67,7 @@ final class BookDocument: NSDocument {
 
     nonisolated let session: BookSession
     private let setup: DocumentSetup
+    var ports: AppPorts { setup.windows.ports }
     /// What agents call the book by, and its jobs in the Dock. A book that is opened again gets another one.
     let agentHandle = UUID().uuidString.lowercased()
     private static let resources = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
@@ -117,7 +123,7 @@ final class BookDocument: NSDocument {
     /// The document of an open session, which syncs from here on if the book does. `opening`: as `AppSync.opening` gave it.
     static func make(_ session: BookSession, _ parts: BookParts, _ setup: DocumentSetup, _ opening: SyncScheduler.Opening) async -> BookDocument {
         let facts = await DocumentPictures.facts(in: session.current.snapshot.folder)
-        let document = BookDocument(session, BookEditing(session, parts, isCopy: setup.areCopies, pictures: setup.pictures, facts: facts, drafts: setup.drafts()), setup)
+        let document = BookDocument(session, BookEditing(session, parts, isCopy: setup.areCopies, pictures: setup.pictures, photos: setup.windows.photos, caches: setup.caches, facts: facts, drafts: setup.drafts()), setup)
         // Before AppKit registers the document as a file presenter: otherwise it is asked to save while the session saves.
         await session.setPresenter(BookPresenter(document))
         let current = await session.current
@@ -387,8 +393,8 @@ final class BookDocument: NSDocument {
     /// The packages of the template are being installed and bundled (BookDocument+Packages.swift).
     var isRebuildingPackages = false
 
-    func undo() { if editing.canUndo { editing.undo() } else { QuietChecks.beep() } }
-    func redo() { if editing.canRedo { editing.redo() } else { QuietChecks.beep() } }
+    func undo() { if editing.canUndo { editing.undo() } else { ports.beep() } }
+    func redo() { if editing.canRedo { editing.redo() } else { ports.beep() } }
 
     // MARK: File → Sync
 
@@ -439,20 +445,20 @@ final class BookDocument: NSDocument {
     /// `present`: false while macOS restores a window, so AppKit restores its saved frame and order before showing it.
     @discardableResult
     func makeWindow(present: Bool = true) -> BookWindowController? {
-        let work = setup.options.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let work = setup.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
         do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch {
             self.present(error)
             return nil
         }
-        let book = BookWindowController(engine: setup.engine, directory: work, editing: editing), isFirst = books.isEmpty
+        let book = BookWindowController(engine: setup.engine, directory: work, editing: editing, services: setup.windows), isFirst = books.isEmpty
         books.append(book)
         book.sync = sync
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
         book.statusBar.chrome.isClosedToEditing = isDeclined
-        // macOS opens it again with the app, by `BookDocumentController.restoreWindow`, which knows one window of a book. The windows of a check are never kept, whoever may open books again there.
+        // macOS opens it again with the app, by `BookDocumentController.restoreWindow`, which knows one window of a book. `keepsWindows`: those of a check are never kept, whoever may open books again there.
         book.bookWindow.identifier = BookWindowState.window
         book.bookWindow.restorationClass = BookDocumentController.self
-        book.bookWindow.isRestorable = isFirst && !CheckMode.isAsked && (NSDocumentController.shared as? BookDocumentController)?.restoresBooks == true
+        book.bookWindow.isRestorable = isFirst && setup.windows.keepsWindows && (NSDocumentController.shared as? BookDocumentController)?.restoresBooks == true
         book.show(present: present)
         // The title has the document's menu, with Rename and Move To.
         book.bookWindow.titleVisibility = .visible

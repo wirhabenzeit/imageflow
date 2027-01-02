@@ -24,7 +24,7 @@ extension BookWindowController {
     /// The user has arranged the window: the next one opens so, and this one if macOS opens it again.
     func layoutChanged() {
         guard !isShowingLayout, !focusTransition else { return }
-        PanelPreferences.layout = workspace.layout
+        services.preferences.layout = workspace.layout
         bookWindow.invalidateRestorableState()
     }
 

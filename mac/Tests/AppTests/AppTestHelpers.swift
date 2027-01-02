@@ -6,6 +6,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowAppSupport
 import ImageFlowLiveEditor
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowUI
 import XCTest
@@ -18,10 +19,14 @@ import XCTest
 @MainActor
 class AppTestCase: XCTestCase {
     private(set) var folder: URL!
+    private final class Listener {
+        var drawn: [[String]] = [], observation: ObservationToken?
+    }
+    private var listeners: [ObjectIdentifier: Listener] = [:]
 
     override func setUp() async throws {
         try XCTSkipUnless(Bundle.main.bundleURL.lastPathComponent == "ImageFlow.app", "Only in the app: the test plan ImageFlowApp of mac/ImageFlow.xcodeproj")
-        try XCTSkipUnless(BookJobs.automated && QuietChecks.isOn, "Only as a check: IMAGEFLOW_TEST_CONTROL=1, which the test plan sets")
+        try XCTSkipUnless(delegate.services.record != nil && QuietChecks.isOn, "Only as a check: IMAGEFLOW_TEST_CONTROL=1, which the test plan sets")
         folder = try Self.copies().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         folder = BookPlace.canonical(folder)
@@ -31,8 +36,13 @@ class AppTestCase: XCTestCase {
         // Skipped before it began.
         guard let folder else { return }
         for document in controller.books { try await close(document) }
+        listeners = [:]
         for window in [delegate.settings.window, delegate.newBooks.window, delegate.library.window, delegate.welcome.window] { window?.close() }
         delegate.settings.select(.general)
+        // The next test finds neither an answer of this one nor what it chose.
+        record.places = [:]
+        record.trash.withLock { $0 = nil }
+        preferences.forget()
         for book in delegate.recents.books where book.folder.path.hasPrefix(folder.path + "/") { delegate.recents.remove(book.id) }
         XCTAssertFalse(NSApp.isActive, "The app took the keyboard from somebody")
         XCTAssertEqual(NSApp.windows.filter { $0.isVisible && $0.attachedSheet != nil }.map(\.title), [], "A question is left")
@@ -40,10 +50,23 @@ class AppTestCase: XCTestCase {
     }
 
     /// In the folder of this copy of the app (TestFolder.swift).
-    private static func copies() throws -> URL { try XCTUnwrap(documentLaunch.copies, "The test plan names a folder for each copy of the app") }
+    private static func copies() throws -> URL { try XCTUnwrap((NSApp.delegate as! DocumentAppDelegate).services.launch.copies, "The test plan names a folder for each copy of the app") }
 
     var delegate: DocumentAppDelegate { NSApp.delegate as! DocumentAppDelegate }
+    /// What main.swift put together for this copy of the app, and what the check is told and answers in it.
+    var services: AppServices { delegate.services }
+    var record: CheckRecord { delegate.services.record! }
+    var preferences: PanelPreferences { services.windows.preferences }
     var controller: BookDocumentController { NSDocumentController.shared as! BookDocumentController }
+
+    /// The Trash of a test that has its own user data: a folder in it.
+    func trash(in userData: URL) -> @Sendable (URL) throws -> Void {
+        let bin = userData.appendingPathComponent("Trash", isDirectory: true)
+        return { folder in
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: folder, to: bin.appendingPathComponent(folder.lastPathComponent + "-" + UUID().uuidString))
+        }
+    }
 
     /// Waits while the app goes on.
     func wait(for what: String, within seconds: Double = 30, file: StaticString = #filePath, line: UInt = #line, until isSo: () async throws -> Bool) async throws {
@@ -141,9 +164,25 @@ class AppTestCase: XCTestCase {
     @discardableResult
     func ready(_ document: BookDocument) async throws -> (document: BookDocument, book: BookWindowController) {
         let book = try XCTUnwrap(document.book)
+        listen(to: book)
         // Its photos and texts come after its sheets.
         try await wait(for: "the book can be edited", within: 60) { book.allows(.newSpread) && book.assets != nil }
         return (document, book)
+    }
+    /// Which sheets looked different each time the book was drawn since it was opened here, or `all`; not where none did.
+    func drawings(of book: BookWindowController) -> [[String]] { listeners[ObjectIdentifier(book)]?.drawn ?? [] }
+    private func listen(to book: BookWindowController) {
+        guard listeners[ObjectIdentifier(book)] == nil else { return }
+        let listener = Listener()
+        var observer = BookObserver()
+        observer.onDrawn = { [weak listener, weak book] drawing in
+            // What the window opens with is no drawing anew.
+            guard book?.workspace.sheets != nil else { return }
+            let sheets = drawing.redraw?.sorted() ?? ["all"]
+            if !sheets.isEmpty { listener?.drawn.append(sheets) }
+        }
+        listener.observation = book.editing.observe(observer)
+        listeners[ObjectIdentifier(book)] = listener
     }
     /// As ⌘W does.
     func close(_ document: BookDocument) async throws {
@@ -228,7 +267,7 @@ struct MenuBar {
     }
 }
 
-/// Answers for the user, and keeps what was asked: for `AppPorts.withOverrides`.
+/// Answers for the user, and keeps what was asked: for the ports of the app (`AppPorts.withOverrides`).
 @MainActor
 final class Answers {
     var places: [URL] = [], place: URL?, button = NSApplication.ModalResponse.alertFirstButtonReturn
@@ -236,7 +275,7 @@ final class Answers {
 
     /// Runs `body` with these answers. It waits for what it starts.
     func whileAsked<Result>(_ body: @MainActor () async throws -> Result) async rethrows -> Result {
-        try await AppPorts.withOverrides({ ports in
+        try await (NSApp.delegate as! DocumentAppDelegate).services.ports.withOverrides({ ports in
             ports.chooseFolder = { [self] asked, _, answer in
                 openings.append(asked)
                 answer(places.isEmpty ? nil : places)
@@ -245,7 +284,10 @@ final class Answers {
                 savings.append(asked)
                 answer(place)
             }
-            ports.openOutside = { [self] in handed.append($0) }
+            ports.openOutside = { [self] in
+                handed.append($0)
+                return true
+            }
             ports.presentAlert = { [self] alert, _, answer in
                 alerts.append(alert.messageText)
                 answer(button)
@@ -279,10 +321,6 @@ extension BookWindowController {
     var pageNote: String { editorBridge.pageNote }
     var editBarState: EditBarState { editorBridge.editBarState }
     var livePlaces: [String: SheetPlaces] { editorBridge.livePlaces }
-    var filesAsked: AppAsksChooseFiles? {
-        get { editorBridge.filesAsked }
-        set { editorBridge.filesAsked = newValue }
-    }
     var selectedPage: PageSide? { workspace.requestedPage }
     var selectedSpread: String? { workspace.requestedSheetID }
     var previewTask: Task<Void, Never>? { previews.previewTask }

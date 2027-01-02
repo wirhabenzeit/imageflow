@@ -1,16 +1,14 @@
 import CryptoKit
 import Foundation
-import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowPageChannel
 
-/// Sheet previews kept between launches in the app's folder for caches, so a reopened book shows its artwork at once.
+/// Sheet previews kept between launches in a folder of the host's, so a reopened book shows its artwork at once.
 /// Each file is keyed by everything that can change its pixels: the book's content
 /// (`PageBook.contentDigest`), the template hash, the engine, the build, the spread and
-/// its index. One that no longer fits is shown until the sheet is drawn again. `IMAGEFLOW_PREVIEW_CACHE` moves the cache, and that of the compiled templates into it (tests use a temporary folder).
+/// its index. One that no longer fits is shown until the sheet is drawn again.
 public struct PreviewCache: Sendable {
-    /// The tests in the app draw smaller ones (ImageFlowApp.xctestplan): most of their time goes into the previews.
-    public static let width = CheckMode.isOn ? CheckMode.environment["IMAGEFLOW_PREVIEW_WIDTH"].flatMap(Int.init) ?? fullWidth : fullWidth
+    /// How wide a preview is where nobody asks for another width.
     public static let fullWidth = 2400
 
     public struct Identity: Sendable {
@@ -19,21 +17,12 @@ public struct PreviewCache: Sendable {
         public let templateHash: String?
     }
 
-    let engine: String
+    let root: URL, engine: String
+    /// How wide each is, in pixels.
+    public let width: Int
 
     /// `engine`: the name of what draws the previews, with its version.
-    public init(engine: String) { self.engine = engine }
-
-    var root: URL { Self.folder("previews", ofTests: "") }
-    /// One of the app's folders for caches, or where a test wants it.
-    public static func folder(_ name: String, ofTests testName: String) -> URL {
-        if let override = CheckMode.environment["IMAGEFLOW_PREVIEW_CACHE"], !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true).appendingPathComponent(testName, isDirectory: true)
-        }
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "ImageFlow", isDirectory: true)
-            .appendingPathComponent(name, isDirectory: true)
-    }
+    public init(_ root: URL, engine: String, width: Int = fullWidth) { (self.root, self.engine, self.width) = (root, engine, width) }
 
     func directory(_ identity: Identity) -> URL {
         root.appendingPathComponent(identity.bookKey, isDirectory: true)
@@ -51,7 +40,7 @@ public struct PreviewCache: Sendable {
         let parts: [String: Any] = [
             "format": "imageflow-preview-v3", "engine": engine, "build": build,
             "template": identity.templateHash ?? "none", "content": identity.contentKey,
-            "index": index, "spread": spread ?? "", "width": Self.width,
+            "index": index, "spread": spread ?? "", "width": width,
         ]
         let key = Self.hash((try? JSONSerialization.data(withJSONObject: parts, options: [.sortedKeys])) ?? Data())
         return directory(identity).appendingPathComponent(Self.prefix(index, spread) + key + ".png")
@@ -73,7 +62,7 @@ public struct PreviewCache: Sendable {
 
     public func isValid(_ url: URL) -> Bool {
         guard let size = PreviewImage.pngDimensions(at: url) else { return false }
-        return abs(size.width - CGFloat(Self.width)) <= 1
+        return abs(size.width - CGFloat(width)) <= 1
     }
 
     /// Stores a preview and removes older ones of the same sheet.
@@ -151,7 +140,7 @@ public struct PreviewCache: Sendable {
             if !isValid(place) {
                 if isValid(sheet.file) { try? Self.materialize(sheet.file, at: place) }
                 // The picture of a sheet that left the editor is as wide as it was on the display.
-                else if let png = try? Data(contentsOf: sheet.file), let canonical = try? PreviewImage.png(png, pixelWidth: Self.width) {
+                else if let png = try? Data(contentsOf: sheet.file), let canonical = try? PreviewImage.png(png, pixelWidth: width) {
                     try? canonical.write(to: place, options: .atomic)
                     SheetPlaces.kept(with: sheet.file)?.keep(with: place)
                 }

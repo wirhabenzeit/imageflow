@@ -52,12 +52,12 @@ enum UndoTarget {
         }
     }
 
-    func perform(_ step: UndoStep, _ sender: Any?) {
+    func perform(_ step: UndoStep, _ sender: Any?, _ ports: AppPorts) {
         // What was typed last is a step of its own.
         if case .text(let text) = self, step == .undo { text.breakUndoCoalescing() }
-        guard allows(step) else { return QuietChecks.beep() }
+        guard allows(step) else { return ports.beep() }
         switch self {
-        case .page(let responder): if !NSApp.sendAction(step.selector, to: responder, from: sender) { QuietChecks.beep() }
+        case .page(let responder): if !NSApp.sendAction(step.selector, to: responder, from: sender) { ports.beep() }
         case .text, .window: if step == .undo { manager?.undo() } else { manager?.redo() }
         case .book(let document, let window): BookEditing.$origin.withValue(window?.observation) { if step == .undo { document.undo() } else { document.redo() } }
         case .nothing: break

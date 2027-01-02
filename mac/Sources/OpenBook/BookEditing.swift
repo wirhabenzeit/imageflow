@@ -5,6 +5,7 @@ import ImageFlowBookPages
 import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPageChannel
+import ImageFlowPhotosLibrary
 import ImageFlowPictures
 
 /// An open book that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
@@ -17,6 +18,8 @@ public final class BookEditing {
     public let drawings: LocalDrawings
     /// Those of Apple Photos and Lightroom Classic, and those that are files; nil where the app could not set up its libraries.
     public let pictures: DocumentPictures?
+    /// What photos are imported from that are in Apple Photos; nil where the host has no such library.
+    let photosLibrary: (any PhotosLibraryPort)?
     /// The template, compiled.
     public let template: BookTemplate
     /// The pages that show the book, as the app answers them itself.
@@ -66,10 +69,11 @@ public final class BookEditing {
     public private(set) var pageTook: (number: Int, at: TimeInterval)?
 
     /// `template`: with the compiler of a host that has one, else with the compiled templates it came with. `syntheticPhotos`: where the photos of a book that a check makes up are.
-    public init(_ session: BookSession, _ parts: BookParts, template: BookTemplate, syntheticPhotos: URL, isCopy: Bool, pictures libraries: PictureLibraries?, facts: Data?,
+    public init(_ session: BookSession, _ parts: BookParts, template: BookTemplate, syntheticPhotos: URL, isCopy: Bool, pictures libraries: PictureLibraries?, photos: (any PhotosLibraryPort)? = nil, facts: Data?,
                 drafts: BookDrafts = BookDrafts(folder: nil)) {
         self.session = session
         self.drafts = drafts
+        photosLibrary = photos
         queue = EditQueue(session, rules: parts.rules)
         pictures = libraries.map { [queue] in DocumentPictures(session, queue, facts: facts, libraries: $0) }
         self.template = template
@@ -78,7 +82,7 @@ public final class BookEditing {
         Task { await template.follow() }
         declarations.begin(session, template, parts.rules)
         sites = BookSites(session, declarations)
-        pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages, previews: parts.previews, origins: parts.origins, syntheticPhotos: syntheticPhotos)
+        pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages, previews: parts.previews, origins: parts.origins, changing: parts.changing, syntheticPhotos: syntheticPhotos)
         pages.synced = { [session] in
             (try? await session.syncRecord())?.lastSynced.map { PageContent.Synced(photos: $0.photoDigests, local: $0.localDigests) }
         }
@@ -496,13 +500,16 @@ public struct BookParts {
     /// For its previews, where another engine shows the book (`HiddenPageProviding`).
     public let previews: HiddenPageHost?
     public let origins: PageOrigins
+    /// Nil where the pages are shown as they are answered.
+    public let changing: PageAnswerFilter?
 
     /// For a host that knows what the template declares: `rules` need not ask `declarations`.
-    public init(rules: SwiftBookRules, declarations: TemplatePages, pages: HiddenPageHost, previews: HiddenPageHost? = nil, origins: PageOrigins = .current) {
-        (self.rules, self.declarations, self.pages, self.previews, self.origins) = (rules, declarations, pages, previews, origins)
+    public init(rules: SwiftBookRules, declarations: TemplatePages, pages: HiddenPageHost, previews: HiddenPageHost? = nil, origins: PageOrigins = .current, changing: PageAnswerFilter? = nil) {
+        (self.rules, self.declarations, self.pages, self.previews, self.origins, self.changing) = (rules, declarations, pages, previews, origins, changing)
     }
     @MainActor
-    public init(_ engine: HiddenPageProviding) {
+    public init(_ engine: HiddenPageProviding, changing: PageAnswerFilter? = nil) {
+        self.changing = changing
         declarations = TemplatePages(engine.makeDeclarationPages(), origins: engine.origins)
         rules = SwiftBookRules(template: declarations)
         pages = engine.makeHiddenPages()

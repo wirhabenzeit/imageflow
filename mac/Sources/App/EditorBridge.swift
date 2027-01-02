@@ -42,7 +42,7 @@ final class EditorBridge {
 
     /// The editor's page, one for each editor view: what it says of itself, and how what is open in it is ended.
     private(set) var livePage: LivePage?
-    let pageMenu = PageMenu()
+    let pageMenu: PageMenu
     /// The user is asked what to do about a page that cannot finish.
     var isAskingToDiscard = false
 
@@ -59,9 +59,12 @@ final class EditorBridge {
     /// The bar follows the page: the editor is live on a sheet.
     private var editBarFollows = false
     private var editBarVersion = -1
-    /// When the bar last changed, and the last note a check had the page send back.
+    /// When the bar last changed.
     private(set) var editBarAppliedAt = Date.distantPast
-    var pageNote = ""
+    #if !IMAGEFLOW_RELEASE
+    /// The last note that a check had the page send back.
+    private(set) var pageNote = ""
+    #endif
     /// Whether the user is editing in the page, as `reportEditing` last said.
     private(set) var isEditingInPage = false
     private(set) var editBarState: EditBarState = .none { didSet { host.editorEditBarDidChange(editBarState) } }
@@ -72,8 +75,6 @@ final class EditorBridge {
     private var carried: DraggedContent?
     /// What the editor page last said of the page that is selected there. Which one the window is about the workspace has (`requestedSide`).
     var reportedSelection: PageSelected? { livePage?.selection }
-    /// For automated tests: the files the page last asked for.
-    var filesAsked: AppAsksChooseFiles?
 
     private var started = 0.0
     private var captureTask: Task<Void, Never>?
@@ -90,6 +91,7 @@ final class EditorBridge {
          canvas: CanvasScrollView, editBar: EditBarView, statusBar: StatusBarView,
          canvasColumn: NSView, assetStripEdge: NSView) {
         self.host = host
+        pageMenu = PageMenu(host.ports)
         self.workspace = workspace
         self.previews = previews
         self.engine = engine
@@ -458,13 +460,14 @@ final class EditorBridge {
     private func makeLivePage() -> LivePage {
         let next = LivePage(drafts: editing.drafts, host: self)
         editing.connect(next.channel, for: host.observation)
-        if BookJobs.automated {
-            next.channel.answer(AppAsksPing.self) { ping in
-                if let wait = ping.waitMs { try await Task.sleep(for: .milliseconds(wait)) }
-                return PagePong(text: ping.length.map { String(repeating: "x", count: $0) } ?? ping.text)
-            }
-            next.channel.observe(PageEventNote.self) { [weak self] note in self?.pageNote = note.text }
+        #if !IMAGEFLOW_RELEASE
+        // What the checks of the channel ask and say.
+        next.channel.answer(AppAsksPing.self) { ping in
+            if let wait = ping.waitMs { try await Task.sleep(for: .milliseconds(wait)) }
+            return PagePong(text: ping.length.map { String(repeating: "x", count: $0) } ?? ping.text)
         }
+        next.channel.observe(PageEventNote.self) { [weak self] note in self?.pageNote = note.text }
+        #endif
         return next
     }
 

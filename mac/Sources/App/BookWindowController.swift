@@ -7,6 +7,7 @@ import ImageFlowBookPages
 import ImageFlowLiveEditor
 import ImageFlowLocations
 import ImageFlowMacViews
+import ImageFlowPanels
 import ImageFlowPictures
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -85,6 +86,9 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var isTornDown = false, isClosed = false
     /// Edits the book. The `NSDocument` that owns the window saves it.
     let editing: BookEditing
+    /// What it has in common with all other windows of books, and what it asks of the user and of other programs.
+    let services: WindowServices
+    var ports: AppPorts { services.ports }
     /// This window among those that show the book: what it asks for is done in its name (`BookEditing.origin`).
     var observation: ObservationToken!
     /// Of the book's drawings, pictures and sites.
@@ -109,7 +113,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let canvas = CanvasScrollView(frame: .zero)
     /// The canvas and the asset strip below it: the pane between the sidebar and the Inspector.
     let canvasColumn = NSView()
-    let assetStrip = AssetStripView(frame: .zero)
+    let assetStrip: AssetStripView
     /// Where the strip is, and its mode.
     private(set) var assetsPane: AssetStripController!
     let editBar = EditBarView(frame: .zero)
@@ -132,8 +136,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var importedSources: [String] = [] { didSet { showImported() } }
     /// What the editor page told the user.
     let notices = PageNoticeState()
-    /// For the checks: what would have been opened.
-    var filesOpened: [String] = []
     /// The windows in which its texts are edited.
     lazy var textEditors = TextEditors(self)
     /// Manage Assets, once it was opened.
@@ -181,7 +183,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// The embedded editor and its page (what it asks of the window is in `BookWindowController+Page.swift`).
     private(set) var editorBridge: EditorBridge!
-    /// Imports, repairs and changes of the book's assets (`BookWindowController+Assets.swift`, `+Photos` and `+LibraryImport` have what others ask of it).
+    /// Imports, repairs and changes of the book's assets. The commands of the Assets menu reach it through the responder chain.
     lazy var assetOperations = AssetOperationsController(book: self)
     /// The previews of the sheets and the tiles of the layout picker (what they have the window do is in `BookWindowController+Previews.swift`).
     private(set) var previews: PreviewPipeline!
@@ -191,8 +193,9 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private(set) lazy var caption = CaptionPopover(self)
 
     /// `directory` is the window's own, and goes with it.
-    init(engine: EditorEngine, directory: URL, editing: BookEditing) {
-        self.editing = editing
+    init(engine: EditorEngine, directory: URL, editing: BookEditing, services: WindowServices) {
+        (self.editing, self.services) = (editing, services)
+        assetStrip = AssetStripView(frame: .zero, preferences: services.preferences)
         let bookWindow = BookDocumentWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 892),
                                             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                                             backing: .buffered, defer: false)
@@ -207,7 +210,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         super.init(window: bookWindow)
         buildCanvasColumn()
         let makeRenderer = { @MainActor in engine.makePreviewRenderer(window: bookWindow, source: editing.pages) }
-        previews = PreviewPipeline(canvas: self, workspace: workspace, directory: directory, cache: PreviewCache(engine: engine.name), book: { [pages = editing.pages] in pages.server.book($0) }, makeRenderer: makeRenderer)
+        previews = PreviewPipeline(canvas: self, workspace: workspace, directory: directory, cache: PreviewCache(services.previews.folder, engine: engine.name, width: services.previews.width), book: { [pages = editing.pages] in pages.server.book($0) }, makeRenderer: makeRenderer)
         editorBridge = EditorBridge(
             host: self, workspace: workspace, previews: previews, engine: engine, editing: editing, bookWindow: bookWindow,
             canvas: canvas, editBar: editBar, statusBar: statusBar, canvasColumn: canvasColumn, assetStripEdge: assetsPane.edge
@@ -229,6 +232,9 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// A key that nothing took came to the end of the responder chain.
+    override func noResponder(for eventSelector: Selector) { if eventSelector == #selector(NSResponder.keyDown(with:)) { ports.beep() } else { super.noResponder(for: eventSelector) } }
+
     /// Shows the dot as the session has it, also when AppKit sets it to what it believes itself.
     override func setDocumentEdited(_ edited: Bool) {
         super.setDocumentEdited((document as? BookDocument)?.hasUnsavedEdits ?? edited)
@@ -249,7 +255,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         emptyBook.place(over: canvas, in: canvasColumn)
         canvasColumn.addSubview(assetStrip)
         canvasColumn.addSubview(editBar)
-        assetsPane = AssetStripController(strip: assetStrip, below: canvas, in: canvasColumn, workspace: workspace)
+        assetsPane = AssetStripController(strip: assetStrip, below: canvas, in: canvasColumn, workspace: workspace, slides: ports.isAttended)
         assetsPane.onMode = { [weak self] in self?.panelModeChanged() }
         assetsPane.onLayout = { [weak self] in self?.layoutChanged() }
         assetsPane.onResized = { [weak self] in self?.panelsResized() }
@@ -266,7 +272,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     private func makeCheck() -> BookCheckController {
-        let check = BookCheckController(workspace: workspace, checks: editing.checks, sheets: sidebar.sheets, bookWindow: bookWindow, isReadOnly: editorBridge.isReadOnly)
+        let check = BookCheckController(workspace: workspace, checks: editing.checks, sheets: sidebar.sheets, bookWindow: bookWindow, isReadOnly: editorBridge.isReadOnly, services)
         check.goToSheet = { [weak self] in self?.goToSheet($0) }
         check.page = { [weak self] in self?.editorBridge.page }
         check.state.thumbnailPath = { [weak self] in self?.thumbnailPath(forPhoto: $0) }
@@ -288,6 +294,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func connectAssetStrip() {
         canvas.dropTarget = self
         canvas.onContentDragEnded = { [weak self] in self?.isDraggingInList = false }
+        assetStrip.beep = { [ports] in ports.beep() }
         assetStrip.onDragging = { [weak self] in self?.isDraggingInList = $0 }
         assetStrip.onCommand = { [weak self] in self?.assetOperations.run($0, $1) }
         assetStrip.canPlace = { [weak self] in self?.editorBridge.editorShowsSheet ?? false }
@@ -302,7 +309,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The asset menu's Go to Page: the same navigation as a sidebar click, with the sheet brought into view.
     func goToSheet(_ sheet: String) {
         guard let index = workspace.index(of: sheet), canvas.document.sheetFrames.indices.contains(index) else {
-            QuietChecks.beep()
+            ports.beep()
             return
         }
         editorBridge.select(sheet)
@@ -348,12 +355,11 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         shell.attach(to: bookWindow)
         // It opens as the last one was arranged, sized against the window's real width. One that macOS opens again gets its own layout next (`restore`).
         bookWindow.contentView?.layoutSubtreeIfNeeded()
-        show(PanelPreferences.layout)
-        QuietChecks.keepBack(bookWindow)
+        show(services.preferences.layout)
         if present {
             bookWindow.center()
             bookWindow.makeKeyAndOrderFront(nil)
-            QuietChecks.activate()
+            ports.activate()
         }
 
         canvas.document.fallbackImage = { SidebarThumbnailStore.shared.cachedImage(for: $0) }
@@ -381,7 +387,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// The window opens as large as the user made the last one, as far as the screen has room for it.
     private func restoreWindowSize() {
-        guard let saved = PanelPreferences.windowSize else { return }
+        guard let saved = services.preferences.windowSize else { return }
         let least = bookWindow.minSize, room = (bookWindow.screen ?? .main)?.visibleFrame.size ?? saved
         bookWindow.setContentSize(NSSize(width: max(least.width, min(saved.width, room.width)), height: max(least.height, min(saved.height, room.height))))
     }
@@ -389,7 +395,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// Only a size that the user dragged the window to is one to remember, not that of a full screen.
     func windowDidEndLiveResize(_ notification: Notification) {
         guard notification.object as? NSWindow === bookWindow, !bookWindow.styleMask.contains(.fullScreen) else { return }
-        PanelPreferences.windowSize = bookWindow.contentRect(forFrameRect: bookWindow.frame).size
+        services.preferences.windowSize = bookWindow.contentRect(forFrameRect: bookWindow.frame).size
     }
 
     /// Shows these in the canvas and the sidebar, in place of all that were there.
@@ -531,9 +537,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         inspector?.refreshPhotoChoices()
     }
 
-    /// For checks: the sheets that each drawing of the book draws again.
-    var changesHeard: [Any] = []
-
     /// Shows the book. One that cannot be drawn, because its template does not compile, is tried again after each change.
     private func openBook() {
         opening = Task { [weak self, editing, panels] in
@@ -633,17 +636,15 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// Why the book could not be drawn the first time.
     var startFailure: String?
 
-    /// UI checks get no alert.
     private func startFailed(_ message: String) {
         startFailure = message
         report(message)
-        guard !BookJobs.automated else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "The book could not be opened."
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
-        alert.beginSheetModal(for: bookWindow)
+        ports.showNews(alert, on: bookWindow)
     }
 
     func tearDown() {

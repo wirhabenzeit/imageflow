@@ -36,13 +36,13 @@ public enum PhotosDrop {
     public static func isInLibrary(_ path: String) -> Bool { path.range(of: #"\.photoslibrary(/|$)"#, options: [.regularExpression, .caseInsensitive]) != nil }
 
     /// The photos among `paths`, and the files that are left. `dragged` is what the pasteboard had when they were dropped. Asks for access where that was never asked.
-    public static func split(_ paths: [String], _ dragged: [DraggedPhoto], _ library: PhotosLibraryPort) async throws -> (photos: [PickedPhoto], files: [String]) {
+    public static func split(_ paths: [String], _ dragged: [DraggedPhoto], _ library: (any PhotosLibraryPort)?) async throws -> (photos: [PickedPhoto], files: [String]) {
         let own = paths.filter(isInLibrary), files = paths.filter { !isInLibrary($0) }
         guard !own.isEmpty else { return ([], files) }
         let isOne = own.count == 1, come = isOne ? "This photo comes" : "These photos come"
         let export = " To use them anyway, export them from Photos (File → Export) and import the files."
+        guard let library, library.status != "unsupported-build" else { throw Refused(errorDescription: come + " from the Photos library, which this build of ImageFlow cannot read." + export) }
         switch library.status {
-        case "unsupported-build": throw Refused(errorDescription: come + " from the Photos library, which this build of ImageFlow cannot read." + export)
         case "unsupported-system": throw Refused(errorDescription: come + " from the Photos library. Linking photos from Photos needs macOS 15.2 or later." + export)
         default: break
         }

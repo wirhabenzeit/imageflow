@@ -203,13 +203,13 @@ final class ImportAssetsAppTests: AppTestCase {
         try await settled(book)
         XCTAssertEqual(try lists(folder), start)
 
-        let heard = book.changesHeard.count
+        let heard = drawings(of: book).count
         book.assetOperations.importSelectedFromLightroom()
         try await answer(book, "Import 2 photos", with: "Import")
         XCTAssertEqual(book.statusText, "Imported 2 photos.")
         try await settled(book)
         let first = try await there(book, folder, 2, besides: before)
-        XCTAssertEqual(book.changesHeard[heard...].filter { ($0 as? [String]) != [] }.count, 0, "No sheet shows the new pictures: \(book.changesHeard[heard...])")
+        XCTAssertEqual(Array(drawings(of: book)[heard...]), [], "No sheet shows the new pictures")
         let entries = try manifest(folder, "photos.json")
         XCTAssertEqual(Set(first.compactMap { entries[$0] as? NSDictionary }), Set([0, 1].map { ["lightroom": ["catalog": lightroom.catalog, "uuid": lightroom.uuid($0), "name": "DSC_000\($0).ARW"]] as NSDictionary }))
         for id in first { XCTAssertNotNil(id.range(of: "^ph-[0-9a-f]{8}-[0-9a-f]{3}$", options: .regularExpression), id) }
@@ -276,7 +276,7 @@ final class ImportAssetsAppTests: AppTestCase {
         book.assetStrip.model.setTab(.photo)
         book.assetStrip.select(ids: Array(added), chooses: true)
         try fire("Show in Photos", book)
-        try await wait(for: "the address of one of them") { book.filesOpened.last?.hasPrefix("photos") == true }
+        try await wait(for: "the address of one of them") { self.record.handed.last?.hasPrefix("photos") == true }
         XCTAssertEqual(try Set(manifest(folder, "photos.json").keys), before.union(added))
     }
 
@@ -470,7 +470,7 @@ extension FakePhotosLibrary {
     /// The app's library, with these photos in it and with access. `leave` puts it back.
     @MainActor
     static func use(_ assets: [Asset], status: String = "authorized") throws -> FakePhotosLibrary {
-        let library = try XCTUnwrap(PhotosLibraries.shared as? FakePhotosLibrary, "The test plan names a stand-in for Photos")
+        let library = try XCTUnwrap((NSApp.delegate as! DocumentAppDelegate).services.windows.photos as? FakePhotosLibrary, "The test plan names a stand-in for Photos")
         library.replaceAssets(assets)
         library.setStatus(status)
         return library
@@ -478,7 +478,7 @@ extension FakePhotosLibrary {
     /// As the app has it at its start: without photos, in a build that cannot read any.
     @MainActor
     static func leave() {
-        guard let library = PhotosLibraries.shared as? FakePhotosLibrary else { return }
+        guard let library = (NSApp.delegate as! DocumentAppDelegate).services.windows.photos as? FakePhotosLibrary else { return }
         library.setStatus("unsupported-build")
         library.replaceAssets([])
         library.imageDelay = .zero

@@ -63,17 +63,9 @@ extension EditorBridge: LivePageHost {
     @discardableResult
     func chooseFiles(_ ask: AppAsksChooseFiles) -> Bool {
         guard acceptsEdits, workspace.index(of: ask.spread) != nil else { return false }
-        // Automated tests intercept this through `filesAsked`.
-        if BookJobs.automated { filesAsked = ask; return true }
-        let isPhoto = ask.kind == "photo", panel = NSOpenPanel()
-        panel.title = isPhoto ? "Choose Photo" : "Choose Markdown File"
-        panel.prompt = "Choose"
-        panel.canChooseDirectories = false
-        panel.resolvesAliases = true
-        panel.allowedContentTypes = isPhoto ? [.image] : UTType(filenameExtension: "md").map { [$0] } ?? []
-        panel.beginSheetModal(for: bookWindow) { [weak self] response in
-            guard response == .OK, let path = panel.url?.path else { return }
-            self?.host.importFile(path, for: ask)
+        let isPhoto = ask.kind == "photo"
+        host.ports.chooseFolder(.init(purpose: .pageFile, title: isPhoto ? "Choose Photo" : "Choose Markdown File", prompt: "Choose", types: isPhoto ? [.image] : [UTType(filenameExtension: "md")].compactMap(\.self)), on: bookWindow) { [weak self] in
+            if let path = $0?.first?.path { self?.host.importFile(path, for: ask) }
         }
         return true
     }
@@ -92,8 +84,8 @@ extension EditorBridge: LivePageHost {
             : "The book may have it or not. You can try again, or discard it and go on with the book as it is. If the book has the change by then, it stays."
         for title in ["Try Again", "Discard", "Cancel"] { alert.addButton(withTitle: title) }
         alert.buttons[1].hasDestructiveAction = true
-        Task { [weak self, bookWindow] in
-            let answer = await AppPorts.answer(to: alert, on: bookWindow)
+        Task { [weak self, bookWindow, ports = host.ports] in
+            let answer = await ports.answer(to: alert, on: bookWindow)
             guard let self else { return }
             isAskingToDiscard = false
             switch answer {

@@ -173,7 +173,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         try await wait(for: "Focus Mode") { book.workspace.isFocusMode }
         XCTAssertEqual(modes(book), [.hidden, .hidden, .hidden])
         XCTAssertEqual(book.workspace.layout.modes, PanelModes(sidebar: .compact), "What is kept of the window")
-        XCTAssertEqual(PanelPreferences.noted?.modes, PanelModes(sidebar: .compact), "The next book does not open without panels")
+        XCTAssertEqual(preferences.layout.modes, PanelModes(sidebar: .compact), "The next book does not open without panels")
         book.toggleFocusMode()
         try await wait(for: "the panels of before") { modes(book) == before }
         XCTAssertFalse(book.workspace.isFocusMode)
@@ -186,7 +186,7 @@ final class PanelsAndPreviewCacheAppTests: DrawnBookTestCase {
         try await wait(for: "the end of Focus Mode") { book.workspace.modesBeforeFocus == nil }
         XCTAssertFalse(book.workspace.isFocusMode)
         XCTAssertEqual(modes(book), [.hidden, .hidden, .expanded])
-        XCTAssertEqual(PanelPreferences.noted?.modes, PanelModes(sidebar: .hidden, assets: .hidden))
+        XCTAssertEqual(preferences.layout.modes, PanelModes(sidebar: .hidden, assets: .hidden))
         book.toggleFocusMode()
         try await wait(for: "Focus Mode a third time") { book.workspace.isFocusMode }
         book.toggleFocusMode()

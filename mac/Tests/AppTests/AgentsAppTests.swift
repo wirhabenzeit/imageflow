@@ -9,6 +9,7 @@ import ImageFlowAppSupport
 import ImageFlowEditing
 import ImageFlowSyncSetup
 import ImageFlowUI
+import ImageFlowSyncSchedule
 import XCTest
 
 /// Agents in the app (mac/checks/agents.mjs): the switch, what an agent does to an open book and what the window shows of it, how it and the user stay out of each other's way, and what it sees and has drawn.
@@ -25,7 +26,7 @@ class AgentsTestCase: AppTestCase {
     override func setUp() async throws {
         try await super.setUp()
         try FileManager.default.createDirectory(at: userData, withIntermediateDirectories: true)
-        let made = AppTemplates(userData, engine: try XCTUnwrap(controller.setup).engine)
+        let made = AppTemplates(userData, engine: try XCTUnwrap(controller.setup).engine, caches: services.caches, trash: services.trashTemplate)
         templates = made
         agents = AgentAccess(userData, controller) { made }
     }
@@ -444,7 +445,7 @@ final class AgentsAppTests: AgentsTestCase {
 
     /// The programs of agents are looked for in the home of the test plan, never in the user's.
     func testImageFlowIsAddedToTheAppsOfAgents() async throws {
-        let files = FileManager.default, home = OtherApps.home, program = home.appendingPathComponent(".local/bin/claude"), known = home.appendingPathComponent(".claude.json"), log = home.appendingPathComponent("claude.log")
+        let files = FileManager.default, home = homeOfAgents, program = home.appendingPathComponent(".local/bin/claude"), known = home.appendingPathComponent(".claude.json"), log = home.appendingPathComponent("claude.log")
         try XCTSkipUnless(home.path.contains("/.build/xcode/app-tests/"), "Only in the home of the test plan")
         try? files.removeItem(at: home)
         defer { try? files.removeItem(at: home) }
@@ -478,11 +479,11 @@ final class AgentsAppTests: AgentsTestCase {
             try await wait(for: "what went wrong") { state.agentError?.hasPrefix("Claude Desktop was not found.") == true }
         }
         XCTAssertEqual(user.handed, [.show(userData.appendingPathComponent("ImageFlow.mcpb"))])
-        let handed = Outside.opened.count
+        let handed = record.copied.count
         state.press("Copy MCP Configuration", in: .agents)
         XCTAssertTrue(state.buttonTitles(of: .agents).contains("Copied"))
-        XCTAssertEqual(Outside.opened.count, handed + 1)
-        let copied = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(Outside.opened.last).utf8)) as? NSDictionary)
+        XCTAssertEqual(record.copied.count, handed + 1)
+        let copied = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(record.copied.last).utf8)) as? NSDictionary)
         XCTAssertEqual(copied, ["mcpServers": ["imageflow": ["command": launch.command, "args": launch.args, "env": [String: String]()]]])
     }
 
@@ -755,13 +756,15 @@ private extension AgentsTestCase {
     }
     /// Settings over the test's own access.
     func settingsWindow() throws -> SettingsWindow {
-        let setup = try XCTUnwrap(controller.setup), sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil) { [templates] in templates! }
-        let made = SettingsWindow(agents, sync, AppUpdates(NativeSettings.ofApp(userData)).state, userData: userData, pictures: nil)
+        let setup = try XCTUnwrap(controller.setup), sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncTiming(), compiled: services.caches.compiledTemplates) { [templates] in templates! }
+        let made = SettingsWindow(agents, sync, AppUpdates(NativeSettings.ofApp(userData), services.updates).state, userData: userData, pictures: nil, isShowingBooksWithWebKit: false, services: services)
         (self.sync, settings) = (sync, made)
         return made
     }
     /// The app's own.
-    func settingsFolder() -> URL? { launchArguments.firstIndex(of: "--settings").map { URL(fileURLWithPath: launchArguments[$0 + 1], isDirectory: true).standardizedFileURL } }
+    func settingsFolder() -> URL? { services.launch.settings }
+    /// Where the agents of this check are looked for: beside the applications of its home.
+    var homeOfAgents: URL { services.otherApps.agents.applications[0].deletingLastPathComponent() }
 
     // MARK: Calling
 

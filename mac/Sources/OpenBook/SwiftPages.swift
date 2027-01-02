@@ -33,6 +33,7 @@ public final class SwiftPages {
     let previews: HiddenPageHost
     private let page: EditorPage
     let sites: ReachableSites
+    let changing: PageAnswerFilter?
     /// Names the open book in the addresses of its photos.
     let scope = UUID().uuidString.lowercased()
     /// The sites the template may reach.
@@ -59,7 +60,8 @@ public final class SwiftPages {
     private var made: (number: Int, changes: Int, book: PageBook)?
     private var making = OneByOne()
 
-    public init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate, _ declarations: TemplatePages, _ sites: ReachableSites, _ host: HiddenPageHost, previews: HiddenPageHost? = nil, origins: PageOrigins = .current, syntheticPhotos: URL) {
+    public init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate, _ declarations: TemplatePages, _ sites: ReachableSites, _ host: HiddenPageHost, previews: HiddenPageHost? = nil, origins: PageOrigins = .current, changing: PageAnswerFilter? = nil, syntheticPhotos: URL) {
+        self.changing = changing
         (self.queue, self.pictures, self.template, self.sites, self.host) = (queue, pictures, template, sites, host)
         self.previews = previews ?? host
         self.synthetic = syntheticPhotos
@@ -80,7 +82,10 @@ public final class SwiftPages {
 
     /// What the live page and its frames ask for.
     public var editor: @Sendable (String, HiddenPageUpload?) async -> HiddenPageResponse? {
-        { [page] url, upload in TestPages.changed(url, await page.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) }).map(HiddenPageResponse.init)) }
+        { [page, changing] url, upload in
+            let answer = await page.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) }).map(HiddenPageResponse.init)
+            return changing.map { $0(url, answer) } ?? answer
+        }
     }
     /// The book is this one now.
     func passed(_ number: Int, _ revision: String) { passed.append((number, revision)) }

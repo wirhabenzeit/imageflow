@@ -19,11 +19,13 @@ public final class BookSettings {
     public private(set) var settings: SettingsModel?
 
     /// Which book it is: whether its settings are open is remembered for each.
-    @ObservationIgnored public var book = "" { didSet { if book != oldValue { isOpen = PanelPreferences.flag(preference) } } }
+    @ObservationIgnored public var book = "" { didSet { if book != oldValue { isOpen = preferences.flag(preference) } } }
     private var preference: String { "sidebar.bookSettingsOpen." + book }
-    public var isOpen = false { didSet { if isOpen != oldValue { PanelPreferences.setFlag(preference, isOpen) } } }
+    public var isOpen = false { didSet { if isOpen != oldValue { preferences.setFlag(preference, isOpen) } } }
 
-    public init() {}
+    @ObservationIgnored private let preferences: PanelPreferences
+
+    public init(_ preferences: PanelPreferences = PanelPreferences()) { self.preferences = preferences }
 
     /// Whether the controls stay when this is shown, and what is being entered in them.
     public func keepsControls(for next: InspectorForm) -> Bool { next.book.items.map(SettingsModel.Plan.init) == plan }

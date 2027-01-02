@@ -189,14 +189,14 @@ final class AppUpdaterTests: XCTestCase {
         XCTAssertEqual(UpdateChannel.allCases.map(Appcast.allowed), [[], ["beta"]])
         for address in ["https://imageflow.uk/updates/native/stable/darwin-arm64/appcast.xml", "https://IMAGEFLOW.uk/updates", "https://www.imageflow.uk/", "https://wirhabenzeit.github.io/imageflow/updates"] {
             let url = URL(string: address)!
-            XCTAssertFalse(Appcast.mayRequest(url), address)
+            XCTAssertFalse(Appcast.mayRequest(url, isUsersApp: false), address)
             XCTAssertTrue(Appcast.mayRequest(url, isUsersApp: true), address)
         }
         XCTAssertFalse(Appcast.mayRequest(URL(string: "http://imageflow.uk/updates")!, isUsersApp: true))
         // A server on this Mac is for checks only.
-        XCTAssertTrue(Appcast.mayRequest(URL(string: "http://127.0.0.1:8000/updates")!))
+        XCTAssertTrue(Appcast.mayRequest(URL(string: "http://127.0.0.1:8000/updates")!, isUsersApp: false))
         XCTAssertFalse(Appcast.mayRequest(URL(string: "http://127.0.0.1:8000/updates")!, isUsersApp: true))
-        XCTAssertFalse(Appcast.mayRequest(URL(string: "http://example.com/updates")!))
+        XCTAssertFalse(Appcast.mayRequest(URL(string: "http://example.com/updates")!, isUsersApp: false))
         for (version, channel) in ["1.2.0": .stable, "1.2.0-beta.12": .beta, "1.2.0-test.1": nil, "1.2.0-beta": nil, "1.2": nil, "": nil] as [String: UpdateChannel?] { XCTAssertEqual(UpdateChannel(ofVersion: version), channel, version) }
     }
 

@@ -38,7 +38,7 @@ extension BookDocument {
         return await settle()
     }
 
-    @objc func showBookInFinder(_ sender: Any?) { if let fileURL { Outside.show(fileURL) } }
+    @objc func showBookInFinder(_ sender: Any?) { if let fileURL { ports.show(fileURL) } }
 
     // MARK: The title
 
@@ -124,9 +124,6 @@ extension BookDocument {
 
     // MARK: Duplicate
 
-    /// Checks choose the place, and whether all files go with it, without the panel.
-    static var placeOfDuplicate: (url: URL, includesFiles: Bool)?
-
     @objc func duplicateBook(_ sender: Any?) {
         guard !isDuplicating else { return }
         isDuplicating = true
@@ -173,22 +170,14 @@ extension BookDocument {
     }
 
     private func placeForDuplicate(_ options: DuplicateOptions, _ window: NSWindow) async -> URL? {
-        if BookJobs.automated {
-            options.includesFiles = Self.placeOfDuplicate?.includesFiles ?? true
-            return Self.placeOfDuplicate?.url
-        }
-        let panel = NSSavePanel()
-        (panel.title, panel.prompt, panel.nameFieldStringValue) = ("Duplicate Book", "Duplicate", BookDownload.name(for: DuplicatedBook.title(of: shownTitle)))
-        if let type = UTType(Self.type) { panel.allowedContentTypes = [type] }
-        panel.directoryURL = fileURL?.deletingLastPathComponent()
-        panel.delegate = FreePlace.shared
+        var accessory: NSView?
         if options.hasLinks || options.syncsToCloud {
             let view = NSHostingView(rootView: DuplicateOptionsView(options: options))
             view.frame.size = view.fittingSize
-            panel.accessoryView = view
+            accessory = view
         }
-        let response = await withCheckedContinuation { answer in panel.beginSheetModal(for: window) { answer.resume(returning: $0) } }
-        return response == .OK ? panel.url : nil
+        return await ports.place(.init(purpose: .duplicateBook, title: "Duplicate Book", prompt: "Duplicate", name: BookDownload.name(for: DuplicatedBook.title(of: shownTitle)), types: [UTType(Self.type)].compactMap(\.self),
+                                       needsFreePlace: true, folder: fileURL?.deletingLastPathComponent(), accessory: accessory), on: window)
     }
 }
 

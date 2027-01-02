@@ -102,7 +102,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
         static let barInset: CGFloat = 12
     }
 
-    public let model = AssetStripModel()
+    public let model: AssetStripModel
     public private(set) lazy var tiles = AssetTilesModel(model)
     /// The height that the host was told last, of the strip that is not compact.
     private var toldHeight = AssetStripView.stripHeight
@@ -124,7 +124,8 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
 
     // MARK: - Lifecycle
 
-    public override init(frame frameRect: NSRect) {
+    public init(frame frameRect: NSRect, preferences: PanelPreferences = PanelPreferences()) {
+        model = AssetStripModel(preferences)
         super.init(frame: frameRect)
         configureView()
     }
@@ -484,6 +485,8 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
 
     /// A photo whose original is not here can still be looked at: its preview is.
     private static func subject(_ asset: AssetItem) -> AssetSubject { AssetSubject(asset, hasFile: asset.shownPath != nil) }
+    /// Says that a command was not for what is selected any more.
+    public var beep: () -> Void = { NSSound.beep() }
     private var commandContext: AssetCommandContext { .init(acceptsEdits: !isReadOnly, canPlace: canPlace()) }
 
     /// Runs a command for those of these assets that it is for, as the book has them now: they, the book or its sheet may be others since it was offered. Whether it ran.
@@ -491,7 +494,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     private func perform(_ command: AssetCommand, _ keys: [AssetKey]) -> Bool {
         let assets = model.assets(keys)
         guard let offer = AssetCommandRules.offer(command, for: assets.map(Self.subject), in: commandContext), offer.isEnabled else {
-            if !CheckMode.isOn { NSSound.beep() }
+            beep()
             return false
         }
         let taken = Set(offer.subjects.map(\.key))

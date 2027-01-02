@@ -42,7 +42,7 @@ public final class AssetStripModel {
 
     /// `before`: the sections until now, which the selection of the view is still about.
     @ObservationIgnored public var onChange: ((_ change: Change, _ before: [Section]) -> Void)?
-    /// The key in the user defaults of the book whose View settings are loaded.
+    /// The key in the preferences of the book whose View settings are loaded.
     @ObservationIgnored private var viewDefaultsKey: String?
     /// The assets of each tab in the order of its tiles, whatever the search and the filter hide. A search only filters them; they are made again once `state` or
     /// the setting they follow is another. Nil until a tab needs its own.
@@ -52,7 +52,10 @@ public final class AssetStripModel {
     /// What `sources` was made of; nil once the assets are others.
     @ObservationIgnored private var sourcesOf: (tab: AssetKind, filter: Set<SourceProvider>)?
 
-    public init() {}
+    /// Keeps the View settings of each book.
+    @ObservationIgnored private let preferences: PanelPreferences
+
+    public init(_ preferences: PanelPreferences = PanelPreferences()) { self.preferences = preferences }
 
     // MARK: - What is listed
 
@@ -234,14 +237,14 @@ public final class AssetStripModel {
         guard key != viewDefaultsKey else { return false }
         viewDefaultsKey = key
         guard let key else { return false }
-        let own = ViewOptionsStore.data(key).flatMap { try? JSONDecoder().decode(AssetViewOptions.self, from: $0) }
+        let own = (preferences.object(key) as? Data).flatMap { try? JSONDecoder().decode(AssetViewOptions.self, from: $0) }
         guard let stored = own, stored != viewOptions else { return false }
         viewOptions = stored
         return true
     }
     private func saveViewOptions() {
         guard let key = viewDefaultsKey, let data = try? JSONEncoder().encode(viewOptions) else { return }
-        ViewOptionsStore.set(data, key)
+        preferences.set(data, key)
     }
 }
 
@@ -290,16 +293,5 @@ extension AssetStripModel {
             if count == 0 { return [] }
             return zip(run.places, run.assets).compactMap { shown[$0] ? $1 : nil }
         }
-    }
-}
-
-/// Where the strip keeps how each book is viewed: the app's preferences. A check keeps it for its own run only, as it does the panels' sizes (`PanelPreferences`): none
-/// then sees what another one left there, or what the user chose for a book of the same name.
-@MainActor
-private enum ViewOptionsStore {
-    private static var ofCheck: [String: Data] = [:]
-    static func data(_ key: String) -> Data? { CheckMode.isOn ? ofCheck[key] : UserDefaults.standard.data(forKey: key) }
-    static func set(_ data: Data, _ key: String) {
-        if CheckMode.isOn { ofCheck[key] = data } else { UserDefaults.standard.set(data, forKey: key) }
     }
 }

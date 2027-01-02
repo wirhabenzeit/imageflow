@@ -107,7 +107,7 @@ extension BookWindowController: CanvasDropTarget {
     /// room (`LiveBook.plan(dropping:)`), as one edit. Worked out on the book as it is when the edit has its turn.
     func placeAssets(kind: AssetKind, ids: [String]) {
         guard acceptsEdits, let spread = workspace.requestedSheetID, !ids.isEmpty else {
-            QuietChecks.beep()
+            ports.beep()
             return
         }
         revealSelection()
@@ -116,7 +116,7 @@ extension BookWindowController: CanvasDropTarget {
             do {
                 guard let planned = try await editing.planPlacement(of: sources, at: destination), await editing.commit(planned) else { return }
                 self?.report(planned.label + ".")
-            } catch PlacementProblem.noPlace { QuietChecks.beep() } catch let problem as PlacementProblem { self?.report(problem.localizedDescription) } catch { editing.refuse(error.localizedDescription) }
+            } catch PlacementProblem.noPlace { self?.ports.beep() } catch let problem as PlacementProblem { self?.report(problem.localizedDescription) } catch { editing.refuse(error.localizedDescription) }
         }
     }
 
@@ -138,10 +138,10 @@ extension BookWindowController: CanvasDropTarget {
 
     /// Files from another app: imported and, if they were dropped on a box, placed there, in one step of Undo. They are copied off the main thread.
     func importDropped(_ dropped: DroppedFiles, mode: ImportMode, onto place: DropPlace? = nil) {
-        guard acceptsEdits else { return QuietChecks.beep() }
+        guard acceptsEdits else { return ports.beep() }
         let paths = dropped.files.map(\.path), before = workspace.requestedSheetID, promised = dropped.receive()
         // Read before anything else is dragged.
-        let photos = paths.contains(where: PhotosDrop.isInLibrary) ? PhotosLibraries.shared.dragged() : []
+        let photos = paths.contains(where: PhotosDrop.isInLibrary) ? services.photos.dragged() : []
         report(promised == nil ? "Importing files…" : "Receiving files…")
         assetOperations.changeSources { [weak self] editing in
             defer { if let promised { try? FileManager.default.removeItem(at: promised.folder) } }

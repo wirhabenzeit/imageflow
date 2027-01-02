@@ -1,5 +1,4 @@
 import AppKit
-import ImageFlowBookCore
 import ImageFlowConcurrency
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -14,35 +13,48 @@ final class AppUpdates {
     /// nil while the import of what the app before this one left goes on.
     private var isImported: Bool?
 
-    #if IMAGEFLOW_RELEASE
-    /// There is no other for a release, whatever it is started with. A development build has none.
-    private static let feed: URL? = URL(string: "https://imageflow.uk/updates/native")
-    #else
-    private static let feed: URL? = UpdateFixture.current?.base
-    #endif
+    private let source: Source
 
-    init(_ settings: NativeSettings) {
-        self.settings = settings
+    /// Where updates come from.
+    struct Source {
+        /// nil: this copy is not updated.
+        let feed: URL?
+        /// The app that users have: only that one may ask the real feed.
+        let isUsersApp: Bool
+        /// Only an app of a check goes without a signature.
+        let needsSignature: Bool
+        /// Is told how it goes.
+        var report: (@MainActor (UpdatesState) -> Void)?
+
+        @MainActor static func ofRun(_ run: AppRun) -> Source {
+            #if IMAGEFLOW_RELEASE
+            // There is no other for a release, whatever it is started with, and one that a check started asks for nothing.
+            Source(feed: run.isUsersApp ? URL(string: "https://imageflow.uk/updates/native") : nil, isUsersApp: run.isUsersApp, needsSignature: true)
+            #else
+            // A development build has none.
+            Source(feed: UpdateFixture.current?.base, isUsersApp: false, needsSignature: false, report: UpdateFixture.current?.report)
+            #endif
+        }
+    }
+
+    init(_ settings: NativeSettings, _ source: Source) {
+        (self.settings, self.source) = (settings, source)
         (state.isAutomatic, state.channel) = (settings.automaticUpdates, settings.updateChannel ?? UpdateChannel(ofVersion: SettingsWindow.version) ?? .stable)
     }
 
     /// Looks whether this copy can be updated, and then for updates.
     func start() {
-        #if !IMAGEFLOW_RELEASE
-        UpdateFixture.current?.report(state)
-        #endif
-        // Also a release build that a check started asks for nothing.
-        guard let base = Self.feed, !CheckMode.isRelease || !CheckMode.isAsked else { return state.phase = .unavailable(UpdateLocation.development) }
+        source.report?(state)
+        guard let base = source.feed else { return state.phase = .unavailable(UpdateLocation.development) }
         Task {
             let bundle = Bundle.main.bundleURL, downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             let (problem, team) = await offMain { (UpdateLocation.problem(of: bundle, downloads: downloads), UpdateLocation.team()) }
-            // Only an app of a check goes without.
-            guard team != nil || !CheckMode.isRelease else { return state.phase = .unavailable(problem ?? UpdateLocation.unsigned) }
+            guard team != nil || !source.needsSignature else { return state.phase = .unavailable(problem ?? UpdateLocation.unsigned) }
             begin(base, team, problem)
         }
     }
     private func begin(_ base: URL, _ team: String?, _ problem: String?) {
-        let sparkle = SparkleUpdater(base: base, team: team)
+        let sparkle = SparkleUpdater(base: base, team: team, isUsersApp: source.isUsersApp)
         let updater = AppUpdater(state: state, engine: sparkle, quit: DocumentAppDelegate.requestQuit(refused:), note: { Logs.app($0) })
         self.updater = updater
         sparkle.owner = updater

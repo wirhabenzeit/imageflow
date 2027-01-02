@@ -27,8 +27,7 @@ import ImageFlowUpdates
 final class DocumentTestControl {
     private let controller: BookDocumentController
 
-    init?(_ controller: BookDocumentController) {
-        guard CheckMode.isOn else { return nil }
+    init(_ controller: BookDocumentController) {
         self.controller = controller
         let (lines, source) = AsyncStream<String>.makeStream()
         Thread.detachNewThread {
@@ -177,7 +176,7 @@ final class DocumentTestControl {
             let jobs = book.jobs
             if command["op"] as? String == "run" {
                 guard let path = command["path"] as? String else { return ["error": "export needs a path"] }
-                jobs.asksInChecks = false
+                jobs.asksAboutProblems = false
                 if command["surface"] as? String == "proof" {
                     jobs.exportProof(to: URL(fileURLWithPath: path))
                 } else {

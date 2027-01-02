@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds .build/mac/ImageFlow.app, or with --release .build/mac-release/ImageFlow.app: the app as users get it, with the ID and the documents of the Electron app and without what
-# is only for checks (mac/identity.mjs, CheckMode.swift). It is signed by mac/sign.mjs. Downloads and verifies CEF and Sparkle into .build/cef and .build/sparkle on first use.
+# is only for checks (mac/identity.mjs, AppRun.swift). It is signed by mac/sign.mjs. Downloads and verifies CEF and Sparkle into .build/cef and .build/sparkle on first use.
 # The build is that of mac/ImageFlow.xcodeproj, which Xcode opens too: the same targets, settings and script phases (mac/bundle.sh fills the bundle). This only chooses the
 # configuration and puts the app where the checks and the release scripts look for it. The development build is the project's Profile configuration: optimized, as the checks
 # measure it, with the ID of a development build. Debug is for Xcode alone.

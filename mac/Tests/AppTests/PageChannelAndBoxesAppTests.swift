@@ -301,20 +301,20 @@ final class PageChannelAndBoxesAppTests: AppTestCase {
         if panel.responds(to: effect) { unsafeBitCast(panel.method(for: effect), to: (@convention(c) (AnyObject, Selector, Int) -> Void).self)(panel, effect, 0) }
         defer { panel.orderOut(nil) }
         for count in 1...2 { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { try book.press(type, text.middle, count) } }
-        try await wait(for: "Quick Look of the text", within: 10) { book.filesOpened.contains { $0.hasPrefix("quick-look ") && $0.hasSuffix(".md") } }
-        XCTAssertTrue(book.assetStrip.isQuickLookOpen)
+        try await wait(for: "Quick Look of the text", within: 10) { book.assetStrip.isQuickLookOpen }
+        // The panel takes what it shows from the key window, which a check has none of.
+        XCTAssertEqual(book.assetStrip.previewPanel(panel, previewItemAt: 0)?.previewItemURL?.pathExtension, "md")
         panel.orderOut(nil)
 
         let chosen = folder.appendingPathComponent("chosen.md")
         try Data("Chosen from the disk.\n".utf8).write(to: chosen)
+        record.places[.pageFile] = chosen
         for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] { try book.press(type, text.middle) }
         try await wait(for: "the menu of the page", within: 10) { book.pageMenu.menu != nil }
         let item = try XCTUnwrap(book.pageMenu.menu?.items.first { $0.title == "Choose Markdown File…" })
         XCTAssertTrue(item.isEnabled)
         _ = item.target?.perform(item.action, with: item)
         book.pageMenu.close()
-        try await wait(for: "the app asks for a file", within: 10) { book.filesAsked?.kind == "text" }
-        try book.importFile(chosen.path, for: XCTUnwrap(book.filesAsked))
         try await wait(for: "the text in its box") {
             try await book.evaluate("(({ project, texts }) => texts[project.spreads.find(({ id }) => id === 'arriving').pages.right.boxes.body.text] ?? '')(\(Self.shown))", as: String.self).contains("Chosen from the disk")
         }

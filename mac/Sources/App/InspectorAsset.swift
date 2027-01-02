@@ -75,7 +75,7 @@ final class InspectorAsset {
     }
     private func act(_ action: AssetInspectorModel.Action, on item: AssetItem) {
         switch action {
-        case .quickLook: if !book.assetStrip.quickLook(id: item.source) { QuietChecks.beep() }
+        case .quickLook: if !book.assetStrip.quickLook(id: item.source) { book.ports.beep() }
         case .edit: book.assetOperations.editText(item.source)
         case .openInProgram:
             if let text = book.assets?[item.id], let problem = book.assetOperations.openText(text) { book.alertSheet(problem, detail: nil) }

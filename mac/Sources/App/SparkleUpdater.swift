@@ -9,7 +9,7 @@ import Sparkle
 /// them (mac/Info.plist has its settings). What the user sees of it, and whether a release may be taken, is `AppUpdater`'s.
 @MainActor
 final class SparkleUpdater: NSObject, UpdateEngine, SPUUserDriver, SPUUpdaterDelegate {
-    private let base: URL, team: String?
+    private let base: URL, team: String?, isUsersApp: Bool
     weak var owner: AppUpdater?
     private lazy var updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
 
@@ -43,7 +43,7 @@ final class SparkleUpdater: NSObject, UpdateEngine, SPUUserDriver, SPUUpdaterDel
     private var wasRepeated = false
 
     /// `base`: of the feeds. `team`: whose Developer ID an update must have.
-    init(base: URL, team: String?) { (self.base, self.team) = (base, team) }
+    init(base: URL, team: String?, isUsersApp: Bool) { (self.base, self.team, self.isUsersApp) = (base, team, isUsersApp) }
 
     // MARK: UpdateEngine
 
@@ -96,7 +96,7 @@ final class SparkleUpdater: NSObject, UpdateEngine, SPUUserDriver, SPUUpdaterDel
     private var channel: UpdateChannel { owner?.state.channel ?? .stable }
     func feedURLString(for updater: SPUUpdater) -> String? {
         let url = Appcast.address(base, channel)
-        return Appcast.mayRequest(url) ? url.absoluteString : nil
+        return Appcast.mayRequest(url, isUsersApp: isUsersApp) ? url.absoluteString : nil
     }
     func allowedChannels(for updater: SPUUpdater) -> Set<String> { Appcast.allowed(channel) }
 

@@ -16,7 +16,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     init(_ book: BookWindowController) {
         self.book = book
-        list = ThumbnailSidebar(frame: .zero, workspace: book.workspace)
+        list = ThumbnailSidebar(frame: .zero, workspace: book.workspace, preferences: book.services.preferences)
         super.init()
         model.onSelect = { [weak self] sheet in
             guard let self else { return }
@@ -46,7 +46,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     private func commitFormat(_ format: String) {
         guard book.acceptsEdits else {
             model.settings.revert()
-            QuietChecks.beep()
+            book.ports.beep()
             return
         }
         let edits = book.bookSettings, settings = model.settings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format
@@ -155,7 +155,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     func perform(_ command: SpreadCommand, on sheets: [String]) {
         guard SpreadCommandRules.allows(command, on: sheets, in: book.spreadContext) else {
             sync()
-            return QuietChecks.beep()
+            return book.ports.beep()
         }
         if case .chooseLayout(let definition) = command, let sheet = sheets.first { return book.inspector.perform(definition: definition, sheet: sheet) }
         book.edit(command, sheets)

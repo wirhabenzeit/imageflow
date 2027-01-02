@@ -72,7 +72,12 @@ private final class CEFHiddenPages: HiddenPageHost {
     /// Pages closed by name. A close can overtake its own open, which then must not make the page.
     private var closed: Set<String> = []
     private var stopped = false
-    private let records = CheckMode.isOn ? HiddenPageRecords() : nil
+    #if IMAGEFLOW_RELEASE
+    private let records: HiddenPageRecords? = nil
+    #else
+    /// What the checks read of the pages.
+    private let records: HiddenPageRecords? = HiddenPageRecords()
+    #endif
 
     func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply {
         let id = request.page

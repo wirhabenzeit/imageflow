@@ -30,7 +30,7 @@ extension BookWindowController {
         book.hasInput = { [weak self] in self?.hasInput == true }
         book.onRefusal = { [weak self] message in
             self?.report(.refusal(message))
-            QuietChecks.beep()
+            self?.ports.beep()
         }
         book.onNotice = { [weak self] in self?.report($0) }
         book.askConversion = { [weak self] book in
@@ -67,7 +67,7 @@ extension BookWindowController {
         drawings.onProblem = { [weak self] message in
             guard let self, !self.editorBridge.coordinator.isClosing else { return }
             self.report(.drawingProblem(message))
-            QuietChecks.beep()
+            self.ports.beep()
         }
         drawings.onMended = { [weak self] message in
             guard let self, !self.editorBridge.coordinator.isClosing, self.chrome.shows(.drawingProblem(message)) else { return }
@@ -126,7 +126,7 @@ extension BookWindowController {
             // The user is told once.
             toldNotTaken.insert(notice)
             report(notice)
-            QuietChecks.beep()
+            self.ports.beep()
             return notice
         }
         await editing.whenDone()
@@ -145,7 +145,7 @@ extension BookWindowController {
         if problem == nil { problem = try await editorBridge.livePage?.settle(always: always, before: step)?.message }
         guard let problem else { return nil }
         report(problem)
-        QuietChecks.beep()
+        ports.beep()
         return problem
     }
     func settlePage() async -> String? { await settlePage {} }
@@ -165,7 +165,7 @@ extension BookWindowController {
         guard statusBar.problem != text else { return }
         statusBar.problem = text
         fputs(text + "\n", stderr)
-        QuietChecks.beep()
+        ports.beep()
         NSAccessibility.post(element: bookWindow, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
@@ -228,14 +228,13 @@ extension BookWindowController {
     }
     /// A sheet that has no preview yet stands in the canvas with the size of the book's sheets.
     private func placeholderSize(of info: BookInfo) -> CGSize {
-        guard let width = info.sheetWidthMM, let height = info.sheetHeightMM, width > 0 else { return CGSize(width: PreviewCache.width, height: 1600) }
-        return CGSize(width: Double(PreviewCache.width), height: Double(PreviewCache.width) * height / width)
+        guard let width = info.sheetWidthMM, let height = info.sheetHeightMM, width > 0 else { return CGSize(width: services.previews.width, height: 1600) }
+        return CGSize(width: Double(services.previews.width), height: Double(services.previews.width) * height / width)
     }
 
     /// The book has been drawn, with everything up to the changes the drawing knows of.
     func show(_ drawing: ShownDrawing) {
         guard !editorBridge.coordinator.isClosing, let ids = workspace.sheets?.ids else { return }
-        if BookJobs.automated { changesHeard.append(drawing.redraw.map { $0.sorted() as Any } ?? "all") }
         sync?.lookAtWork()
         let dirty = previews.bookDrawn(drawing.number, redraw: drawing.redraw)
         // Of a book whose sheets are not listed yet some may be new. Those that are gone go when they are.
@@ -359,7 +358,7 @@ extension BookWindowController {
 
     func refuseUnsupported() {
         report(BookEditing.unsupported)
-        QuietChecks.beep()
+        ports.beep()
     }
 
     /// A command that the book takes for these sheets (`SidebarController.perform`).
@@ -412,7 +411,7 @@ extension BookWindowController {
 
     /// Each names the spread by its id and means the same whatever else has changed: a spread that is gone by then is refused by the command.
     private func change(_ command: SpreadCommand, _ id: String) {
-        guard id != coverID.text else { return QuietChecks.beep() }
+        guard id != coverID.text else { return ports.beep() }
         let spread = ExactString(id), shown = workspace.shownSheets?.revision
         // What is typed for the spread goes with its copy.
         inspector.commitPending()

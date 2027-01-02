@@ -35,11 +35,12 @@ public final class WebSheetView: NSView {
     /// out were larger than its boxes allow, and its lines broke at other words. There the page is never smaller than it is laid out, and the view shrinks its picture.
     static var leastZoom: CGFloat = ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27 ? 1 : 0
 
-    public init(frame: NSRect, url: String, frames: String?, sites: ReachableSites?, channel: PageChannel, answer: @escaping @Sendable (_ url: String, _ upload: HiddenPageUpload?) async -> HiddenPageResponse?) {
+    /// `isInspectable`: the Web Inspector of Safari may look into it.
+    public init(frame: NSRect, url: String, frames: String?, sites: ReachableSites?, channel: PageChannel, isInspectable: Bool = false, answer: @escaping @Sendable (_ url: String, _ upload: HiddenPageUpload?) async -> HiddenPageResponse?) {
         super.init(frame: frame)
         wantsLayer = true
         // Until there is a page the canvas shows the sheet.
-        page = WebEditorPage(url: url, frames: frames, sites: sites, channel: channel, answer: answer) { SheetWebView(frame: .zero, configuration: $0) }
+        page = WebEditorPage(url: url, frames: frames, sites: sites, channel: channel, isInspectable: isInspectable, answer: answer) { SheetWebView(frame: .zero, configuration: $0) }
         lens.addSubview(page.web)
         addSubview(lens)
         fit(scale: 2)

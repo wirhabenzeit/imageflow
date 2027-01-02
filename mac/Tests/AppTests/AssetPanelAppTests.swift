@@ -23,7 +23,6 @@ final class AssetPanelAppTests: AppTestCase {
 
     override func tearDown() async throws {
         defer {
-            unsetenv("IMAGEFLOW_TEST_TRASH")
             FakePhotosLibrary.leave()
         }
         await lightroom?.quit()
@@ -563,7 +562,7 @@ final class AssetPanelAppTests: AppTestCase {
         let unreachable = try XCTUnwrap(window.attachedSheet?.sheetState(UnreachableCopiesState.self)), texts = unreachable.texts
         XCTAssertTrue(texts[0].hasPrefix("1 of 2 originals") && texts.contains("pier.jpg") && texts.contains { $0.hasSuffix("/outside") }, texts.joined(separator: "|"))
         XCTAssertTrue(unreachable.press(title: "Copy List"))
-        XCTAssertTrue(UnreachableCopiesSheet.copiedList?.hasSuffix("/outside\n\tpier.jpg") == true, UnreachableCopiesSheet.copiedList ?? "nothing")
+        XCTAssertTrue(record.copied.last?.hasSuffix("/outside\n\tpier.jpg") == true, record.copied.last ?? "nothing")
         XCTAssertTrue(unreachable.press(title: "Copy the Other One…"))
         try await press("Cancel", book, asked: "“Note.md” into the book?", on: window)
         XCTAssertEqual([item(AssetKey(.photo, pier))?.provider, item(AssetKey(.text, note))?.provider], [.linked, .linked])
@@ -595,7 +594,7 @@ final class AssetPanelAppTests: AppTestCase {
     func testAFileThatNothingUsesGoesToTheTrash() async throws {
         let folder = try panelBook(), trash = self.folder.appendingPathComponent("trash"), old = "photos/ph-0123abcd-012-Old.jpg"
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        setenv("IMAGEFLOW_TEST_TRASH", trash.path, 1)
+        record.trash.withLock { $0 = trash }
         // What an import that was undone long ago has left.
         try Data("a photo of long ago".utf8).write(to: folder.appendingPathComponent(old))
         let (_, book) = try await open(folder), outside = try originals()

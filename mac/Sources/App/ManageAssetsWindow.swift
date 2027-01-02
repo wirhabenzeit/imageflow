@@ -22,7 +22,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         let window = ListWindow([.titled, .closable, .miniaturizable, .resizable])
         super.init(window: window)
         (window.title, window.toolbarStyle) = ("Assets", .unified)
-        fillWindow(with: ManageAssetsView(model: model), size: NSSize(width: 900, height: 560), minSize: NSSize(width: 640, height: 320), hasToolbar: true, savedAs: "ManageAssetsWindow", isListed: true)
+        fillWindow(with: ManageAssetsView(model: model), size: NSSize(width: 900, height: 560), minSize: NSSize(width: 640, height: 320), hasToolbar: true, savedAs: book.services.preferences.frameName("ManageAssetsWindow"), isListed: true)
         model.onCommand = { [weak self] in self?.run($0, $1) }
         model.onCancel = { [weak book] in book?.editing.copying?.cancel() }
         model.onTrash = { [weak self] in self?.trash($0) }
@@ -95,7 +95,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
     private func trash(_ paths: [String]) {
         guard book.acceptsEdits else { return book.refuseUnsupported() }
         let editing = book.editing
-        let files = paths.compactMap { unused[$0] }, move = Self.trash
+        let files = paths.compactMap { unused[$0] }, move = book.services.trash
         book.begin { [weak self] in
             do {
                 let removed = try await editing.session.remove(unused: files, trash: move), count = removed.files.count
@@ -105,12 +105,6 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
             } catch { self?.book.alertSheet("The files could not be moved to the Trash", detail: error.localizedDescription) }
             self?.lookForUnused()
         }
-    }
-    /// A check has a folder for it, and never the user's Trash.
-    private nonisolated static let trash: @Sendable (URL) throws -> Void = { file in
-        guard CheckMode.isOn else { return try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
-        guard let bin = CheckMode.environment["IMAGEFLOW_TEST_TRASH"] else { throw CocoaError(.featureUnsupported) }
-        try FileManager.default.moveItem(at: file, to: URL(fileURLWithPath: bin).appendingPathComponent(file.lastPathComponent))
     }
     private func run(_ command: AssetCommand, _ items: [AssetItem]) {
         isRunning = true

@@ -207,7 +207,7 @@ public final class PreviewPipeline {
         Task(priority: .utility) {
             await offMain(priority: .utility) {
                 let identity = cache.identity(of: drawn)
-                guard let canonical = try? PreviewImage.png(png, pixelWidth: PreviewCache.width) else { return }
+                guard let canonical = try? PreviewImage.png(png, pixelWidth: cache.width) else { return }
                 cache.store(canonical, places: places, index: index, spread: RenderURL.spread(previewURL), identity: identity)
             }
         }
@@ -313,7 +313,7 @@ public final class PreviewPipeline {
     /// The first preview fixes the layout: every sheet of a book has the same format.
     private func drawFirst(_ first: Int, _ pass: PreviewPass, _ renderer: PreviewRenderer) async throws {
         let urls = pass.urls
-        let preview = try await renderer.sheet(url: urls[first], pixelWidth: PreviewCache.width, waitForPictures: false)
+        let preview = try await renderer.sheet(url: urls[first], pixelWidth: previewCache.width, waitForPictures: false)
         try Task.checkCancellation()
         let file = previewFile(first)
         let link = cacheLink(for: preview, at: first, url: urls[first], in: pass)
@@ -362,7 +362,7 @@ public final class PreviewPipeline {
             pass.completed.insert(index)
             guard isCurrent(index, pass), needsPreview(index, pass) else { continue }
             do {
-                let preview = try await renderer.sheet(url: pass.urls[index], pixelWidth: PreviewCache.width, waitForPictures: false)
+                let preview = try await renderer.sheet(url: pass.urls[index], pixelWidth: previewCache.width, waitForPictures: false)
                 try Task.checkCancellation()
                 // A save can land while the old revision renders.
                 guard isCurrent(index, pass), needsPreview(index, pass) else { continue }
@@ -429,7 +429,7 @@ public final class PreviewPipeline {
                 defer { watch.cancel() }
                 do {
                     let preview = try await withTaskCancellationHandler {
-                        try await page.sheet(url: pass.urls[index], pixelWidth: PreviewCache.width, waitForPictures: true)
+                        try await page.sheet(url: pass.urls[index], pixelWidth: previewCache.width, waitForPictures: true)
                     } onCancel: { Task { @MainActor in await page.close() } }
                     watch.cancel()
                     if gaveWay { renderer = nil }
@@ -551,7 +551,7 @@ public final class PreviewPipeline {
         fputs("Preview cache: \(current.count) of \(urls.count) sheets cached, \(outdated.count) as they were before\n", stderr)
         guard !cached.isEmpty else { return [] }
         let reference = cached[first] ?? cached.keys.sorted().compactMap { cached[$0] }.first
-        let size = reference?.pixelSize ?? CGSize(width: PreviewCache.width, height: 1600)
+        let size = reference?.pixelSize ?? CGSize(width: previewCache.width, height: 1600)
         show(addresses: urls, first)
         canvas.show(urls.indices.map { cached[$0] ?? SheetItem(url: previewFile($0), placeholderSize: size) })
         workspace.markDirty(Set(outdated.compactMap(workspace.sheet(at:))))

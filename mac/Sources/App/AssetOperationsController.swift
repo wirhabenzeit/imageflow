@@ -19,8 +19,6 @@ import UniformTypeIdentifiers
 @MainActor
 final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerViewControllerDelegate {
     private unowned let book: BookWindowController
-    /// Whether the app has asked, since it started, for a book that holds photos it could not read.
-    private static var askedForPhotos = false
 
     init(book: BookWindowController) {
         self.book = book
@@ -36,12 +34,12 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
     func importFiles(paths: [String], mode: ImportMode) {
         guard !paths.isEmpty else { return }
         guard book.acceptsEdits else {
-            QuietChecks.beep()
+            book.ports.beep()
             return
         }
         book.report("Importing files…")
         // Read before anything else is dragged.
-        let dragged = paths.contains(where: PhotosDrop.isInLibrary) ? PhotosLibraries.shared.dragged() : []
+        let dragged = paths.contains(where: PhotosDrop.isInLibrary) ? book.services.photos.dragged() : []
         changeSources { try await $0.importFiles(paths, mode: mode, dragged: dragged).words }
     }
 
@@ -84,8 +82,7 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
 
     /// The Photos privacy pane of System Settings. The system asks once, after that only this gives access to the library.
     static let photosPrivacySettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!
-    /// The library of this Mac; nil in a build without it.
-    private var photosLibrary: (any PhotosLibraryPort)? { PhotosLibraries.shared }
+    private var photosLibrary: any PhotosLibraryPort { book.services.photos }
 
     /// Import from Photos… (ADR 0013): the system photo picker as a sheet on this window. Picking needs no
     /// access; naming the photos (their archival cloud identifiers) does.
@@ -98,14 +95,14 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
         }
         // Through the app's Photos library, so that an answer to the system prompt is its status: the pictures imported here do not show as unreadable.
         let library = photosLibrary
-        switch library?.status ?? "unsupported-build" {
+        switch library.status {
         case "authorized":
             showPhotosPicker()
         case "notDetermined":
             // The system prompt names this app; the answer re-enters with the picker.
             Task { @MainActor [weak self] in
                 // Asked once: an answer other than "not yet" re-enters, so this cannot loop on a library that stays unasked.
-                if let answer = await library?.requestAccess(), answer != "notDetermined" { self?.importFromPhotos() }
+                if await library.requestAccess() != "notDetermined" { self?.importFromPhotos() }
             }
         default:
             book.alertSheet("ImageFlow may not read the Photos library, so it cannot link photos from it.",
@@ -155,7 +152,7 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
         Task { [weak self, editing] in
             do {
                 let (url, words) = try await editing.photosAddress(of: ids)
-                if BookJobs.automated { self?.book.filesOpened.append(url.absoluteString) } else { NSWorkspace.shared.open(url) }
+                self?.book.ports.open(url)
                 if let words { self?.book.report(words) }
             } catch { self?.book.alertSheet(error.localizedDescription, detail: nil) }
         }
@@ -165,17 +162,17 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
     /// pictures show as unreadable until it is answered, and a book window is where the user can answer. A library that
     /// was asked already, or an app that cannot read it, is not asked again.
     func askForPhotosAccessIfNeeded(_ state: AssetState) {
-        guard !Self.askedForPhotos,
+        guard !book.services.hasAskedForPhotos,
               state.photos.contains(where: { $0.provider == .photos && $0.state == .denied }),
-              let library = photosLibrary, library.status == "notDetermined" else { return }
-        Self.askedForPhotos = true
-        Task { @MainActor in _ = await library.requestAccess() }
+              photosLibrary.status == "notDetermined" else { return }
+        book.services.hasAskedForPhotos = true
+        Task { [photosLibrary] in _ = await photosLibrary.requestAccess() }
     }
 
     /// Allow Access to Photos…, the repair menu item of photos the library of which ImageFlow may not read: asks the
     /// system while it has not been asked, else says where access is given. Once it is, the book reads its photos again.
     func allowPhotosAccess() {
-        guard let library = photosLibrary else { return }
+        let library = photosLibrary
         Task { @MainActor [weak self] in
             var access = library.status
             if access == "notDetermined" { access = await library.requestAccess() }
@@ -263,7 +260,7 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
         Task { [book] in
             do {
                 let words = try await book.editing.showInLightroom(photoIDs)
-                try? await Self.lightroom?.launch()
+                try? await book.services.lightroom?.launch()
                 if let words { book.report(words) }
             } catch { book.alertSheet(error.localizedDescription, detail: nil) }
         }
@@ -272,7 +269,7 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
     /// Open Lightroom Classic, the repair while its photos are offline: the plugin connects by itself, the
     /// provider's watch reports the photos and the book observes them again (ADR 0011).
     func launchLightroomClassic() {
-        guard let lightroom = Self.lightroom else { return }
+        guard let lightroom = book.services.lightroom else { return }
         Task { [book] in
             do {
                 try await lightroom.launch()
@@ -281,13 +278,10 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
         }
     }
 
-    /// Lightroom Classic on this Mac, with the plugin that the app brings. No check opens it or installs anything.
-    private static let lightroom = BookJobs.automated ? nil : Bundle.main.resourceURL.map(LightroomApp.init(resources:))
-
     /// The plugin is not connected: opens Lightroom Classic, or first installs the plugin where that helps.
     private func offerLightroom() {
         let open: (String, () -> Void) = ("Open Lightroom Classic", { [weak self] in self?.launchLightroomClassic() })
-        guard let lightroom = Self.lightroom, case let status = lightroom.pluginStatus(), status.canInstall else {
+        guard let lightroom = book.services.lightroom, case let status = lightroom.pluginStatus(), status.canInstall else {
             return book.alertSheet("Lightroom Classic is not connected",
                                    detail: "Open Lightroom Classic, select the photos to add, and choose Import Selected from Lightroom Classic… again.", buttons: [open])
         }
@@ -337,7 +331,7 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
 
     /// The menu's Locate…, for the strip's selection.
     @objc func locateChosenAsset() {
-        guard let chosen = chosenToLocate else { return QuietChecks.beep() }
+        guard let chosen = chosenToLocate else { return book.ports.beep() }
         locateAsset(kind: chosen.kind, id: chosen.id)
     }
     /// The one asset chosen in the strip, by kind and ID, if `AssetCommandRules` lets it be located.
@@ -405,9 +399,7 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
         }
     }
     func reveal(_ paths: [String]) {
-        if BookJobs.automated { book.filesOpened.append("reveal " + paths.map { ($0 as NSString).lastPathComponent }.joined(separator: " ")) } else {
-            NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) })
-        }
+        book.ports.show(paths.map { URL(fileURLWithPath: $0) })
     }
 
     // MARK: - Remove, rename, new text
@@ -498,8 +490,7 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
         return ("Obsidian", { [weak self] in self?.openInObsidian(address) })
     }
     private func openInObsidian(_ address: URL) {
-        if BookJobs.automated { return book.filesOpened.append(address.absoluteString) }
-        if !NSWorkspace.shared.open(address) { book.alertSheet("Obsidian could not be opened", detail: "Is it installed?") }
+        if !book.ports.open(address) { book.alertSheet("Obsidian could not be opened", detail: "Is it installed?") }
     }
     /// Opens a text's file in its own program. Returns why it could not.
     func openText(_ text: AssetItem) -> String? {
@@ -508,7 +499,7 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
             return nil
         }
         guard let path = text.path, FileManager.default.fileExists(atPath: path) else { return "The text’s file is missing." }
-        if BookJobs.automated { book.filesOpened.append("open " + (path as NSString).lastPathComponent) } else if !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
+        if !book.ports.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
         return nil
     }
 
@@ -532,7 +523,7 @@ final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerV
             let away = await editing.unreachable(of: question.keys)
             guard !away.isEmpty else { return confirmCopy(question, on: window) }
             let gone = Set(away.map(\.key)), others = question.keys.filter { !gone.contains($0) }
-            switch await UnreachableCopiesSheet.ask(UnreachableCopies(away.map { .init(name: $0.name, place: $0.place.shown) }, others: others.count), on: window) {
+            switch await UnreachableCopiesSheet.ask(UnreachableCopies(away.map { .init(name: $0.name, place: $0.place.shown) }, others: others.count), on: window, book.ports) {
             case .locateFolder: askForFolder(on: window)
             case .copyOthers: confirmCopy(self.question(of: Set(others)), on: window)
             case .cancel: break

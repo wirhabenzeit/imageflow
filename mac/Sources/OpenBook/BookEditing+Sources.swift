@@ -40,7 +40,7 @@ extension BookEditing {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
         try await settleForSources()
         try await readyToEdit()
-        let (photos, files) = try await PhotosDrop.split(paths, dragged, PhotosLibraries.shared)
+        let (photos, files) = try await PhotosDrop.split(paths, dragged, photosLibrary)
         let (sources, book) = try await queue.sources()
         let found = await pictures.looking(at: files, links: mode == .link, isExplicit: mode != sources.importMode, accept: sources.fileTypes, in: book)
         // Links are approved before the book refers to them.

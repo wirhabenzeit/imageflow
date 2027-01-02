@@ -234,7 +234,7 @@ A document can have more than one window (`BookDocument.makeWindow`; no command 
 
 ### The layout picker and the Inspector
 
-Both are worked out in the app (`Sources/App/SwiftPanels.swift`, owned by the window alongside `BookWorkspace`) from the newest book and the declarations of its template, with `LiveBook.layoutPicker` and
+Both are worked out in the app (`Sources/Panels/SwiftPanels.swift`, owned by the window alongside `BookWorkspace`) from the newest book and the declarations of its template, with `LiveBook.layoutPicker` and
 `LiveBook.inspector` of [the document core](document-core.md#the-document-core). They are made again when an edit touches the selected sheet or the whole book, and when another sheet, page or photo is selected.
 An answer is shown only if the selection is still the one it was asked for (`BookWorkspace.selectionGeneration`: going to another sheet and back is another selection) and no later one was shown before it. A slider that is dragged shows the
 answers in between. A layout is chosen only while the picker shows the sheet and the page that are selected. The settings of the whole book, in the sidebar, are read apart from both (`LiveBook.bookSettings`), also in a book without any sheet.
@@ -375,7 +375,7 @@ and draws the sheet in a second frame behind the one on show, as after its own e
   what is in the Electron app's `settings.json` is taken over once (`LegacyImport`, `ElectronSettings`), the update channel and whether to look for updates included, but not S3 storage, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
   A damaged `preferences.json` is kept beside the new one as `preferences.damaged-<date>.json`, one that cannot be read is not written over, and `app.log` says so.
   `mac/run.mjs` gives a run settings of its own (`--settings DIR`), but with `--edit`: otherwise a try-out would use up the takeover.
-- **Other apps** (the plugin folder of Lightroom Classic, the settings of Claude Code, Codex and Antigravity) are only reached through `OtherApps`, whose home a check replaces with `IMAGEFLOW_TEST_HOME`. ImageFlow is added by the app's own program where it has one (`AgentApps`).
+- **Other apps** (the plugin folder of Lightroom Classic, the settings of Claude Code, Codex and Antigravity) are only reached through `OtherApps`, which `AppServices` makes: in a check it has another home (`IMAGEFLOW_TEST_HOME`) and opens nothing. What a window asks of the user, hands to other programs, copies or beeps goes by the `AppPorts` it was given. ImageFlow is added by the app's own program where it has one (`AgentApps`).
 - **Assets → Copy Imported Files into Book** is the book's own setting (`set_import_mode`, a command without a TypeScript counterpart).
 - **The Dock** shows one share of all that is counted: originals prepared for an export, files being copied into a book, and downloads (`CombinedProgress`, drawn by `DockProgress`).
 - **`app.log` and `sync.log`** are in `~/Library/Logs/ImageFlow`, the files the Electron app writes, too: starting and quitting step by step and what failed; how each sync ended. Help → Show Sync Log shows the latter in the Finder.

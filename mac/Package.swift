@@ -36,8 +36,8 @@ let package = Package(
         .target(name: "ImageFlowPhotosLibrary", dependencies: ["ImageFlowConcurrency", "ImageFlowBookCore", "ImageFlowPictures"], path: "Sources/Photos"),
         // The fake of the Photos library, for tests. In no product: the app compiles the file into itself (ImageFlow.xcodeproj), so a release is without it.
         .target(name: "ImageFlowPhotosFake", dependencies: ["ImageFlowPhotosLibrary"], path: "Sources/PhotosFake"),
-        // What tests read of the panes and sheets of ImageFlowUI, and how they press their controls. In no product, as the fake of the Photos library.
-        .target(name: "ImageFlowUIChecks", dependencies: ["ImageFlowBookCore", "ImageFlowLibrary", "ImageFlowSync", "ImageFlowSyncSetup", "ImageFlowUI"], path: "Sources/UIChecks"),
+        // What tests read of the panes and sheets of ImageFlowUI and how they press their controls, and what they change of a book's pages. In no product, as the fake of the Photos library.
+        .target(name: "ImageFlowUIChecks", dependencies: ["ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowLibrary", "ImageFlowOpenBook", "ImageFlowSync", "ImageFlowSyncSetup", "ImageFlowUI"], path: "Sources/UIChecks"),
         .target(name: "ImageFlowMacViews", dependencies: ["ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI", "ImageFlowBookCheck"], path: "Sources/MacViews"),
         .target(name: "ImageFlowAppSupport", dependencies: ["ImageFlowBook"], path: "Sources/AppSupport"),
         // How tasks wait for each other. Every module may use it.
@@ -82,7 +82,7 @@ let package = Package(
         .testTarget(name: "AgentsTests", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentsTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentToolsTests", dependencies: ["ImageFlowConcurrency", "ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookCheck", "ImageFlowBookPages", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Tests/AgentToolsTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentLinkTests", dependencies: ["ImageFlowAgentLink", "ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentLinkTests"),
-        .testTarget(name: "OpenBookTests", dependencies: ["ImageFlowOpenBook", "ImageFlowPanels", "ImageFlowConcurrency", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowPageChannel", "ImageFlowTemplateCompiler", "ImageFlowUI", "ImageFlowBookCheck", "ImageFlowBookPages"], path: "Tests/OpenBookTests"),
+        .testTarget(name: "OpenBookTests", dependencies: ["ImageFlowUIChecks", "ImageFlowOpenBook", "ImageFlowPanels", "ImageFlowConcurrency", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowPageChannel", "ImageFlowTemplateCompiler", "ImageFlowUI", "ImageFlowBookCheck", "ImageFlowBookPages"], path: "Tests/OpenBookTests"),
         .testTarget(name: "LiveEditorTests", dependencies: ["ImageFlowLiveEditor", "ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowConcurrency", "ImageFlowOpenBook", "ImageFlowPageChannel", "ImageFlowUI"], path: "Tests/LiveEditorTests"),
         .testTarget(name: "WebPagesTests", dependencies: ["ImageFlowWebPages", "ImageFlowBookPages", "ImageFlowLiveEditor", "ImageFlowOpenBook", "ImageFlowPageChannel"], path: "Tests/WebPagesTests"),
         // For ImageFlowAppTests of ImageFlow.xcodeproj, whose host is the app. Here they are only compiled, and skip themselves.

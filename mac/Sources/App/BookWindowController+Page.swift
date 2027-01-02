@@ -173,14 +173,13 @@ extension BookWindowController {
         let asset = assets?[AssetKey(isPhoto ? .photo : .text, ask.id)], path = asset.map { $0.shownPath ?? "" }
         guard let path else { return "The book has no such " + ask.kind + " any more." }
         guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return isPhoto ? "The photo’s original is not available." : "The text’s file is missing." }
-        if BookJobs.automated { filesOpened.append(ask.action + " " + (path as NSString).lastPathComponent) }
         switch ask.action {
         case "quick-look":
             if assetStrip.model.activeTab != (isPhoto ? .photo : .text) { assetStrip.model.setTab(isPhoto ? .photo : .text) }
             guard assetStrip.quickLook(id: ask.id) else { return "The file cannot be shown." }
-        case "reveal": if !BookJobs.automated { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+        case "reveal": ports.show(URL(fileURLWithPath: path))
         case "open-app": return isPhoto ? nil : asset.flatMap(assetOperations.openText)
-        case "open": if !BookJobs.automated, !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
+        case "open": if !ports.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
         default: return "Not available in the native editor yet."
         }
         return nil

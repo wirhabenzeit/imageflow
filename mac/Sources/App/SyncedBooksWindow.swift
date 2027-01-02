@@ -12,15 +12,17 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
     let state = SyncedBooksState()
     private var timer: Timer?
 
-    init(_ books: SyncedBooks) {
-        self.books = books
+    private let ports: AppPorts
+
+    init(_ books: SyncedBooks, _ services: WindowServices) {
+        (self.books, ports) = (books, services.ports)
         let window = NSWindow([.titled, .closable, .miniaturizable, .resizable])
         super.init(window: window)
         window.title = "Synced Books"
         state.onShowSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncSettings(_:)), to: nil, from: nil) }
         state.onCleanUp = { [weak self] in self?.clean() }
         state.onPerform = { [weak self] action, id in _ = self?.perform(action, id) }
-        fillWindow(with: SyncedBooksContentView(state: state), size: NSSize(width: 760, height: 460), minSize: NSSize(width: 620, height: 280), savedAs: "SyncedBooksWindow")
+        fillWindow(with: SyncedBooksContentView(state: state), size: NSSize(width: 760, height: 460), minSize: NSSize(width: 620, height: 280), savedAs: services.preferences.frameName("SyncedBooksWindow"))
         books.onChange { [weak self] in self?.show() }
         books.app.onChange { [weak self] in if self?.window?.isVisible == true { self?.books.refresh() } }
     }
@@ -73,11 +75,11 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
     /// For checks, too: does what a button or a menu item of the row does. False when the row does not offer it.
     @discardableResult func perform(_ action: SyncedBookRow.Action, _ id: String) -> Bool {
         guard let window, let row = books.rows.first(where: { $0.id == id }), row.actions.contains(action) else { return false }
-        books.perform(action, on: row, SyncedBooksAsker(window: window))
+        books.perform(action, on: row, SyncedBooksAsker(window: window, ports: ports))
         return true
     }
 
-    private func clean() { if let window { books.cleanUp(SyncedBooksAsker(window: window)) } }
+    private func clean() { if let window { books.cleanUp(SyncedBooksAsker(window: window, ports: ports)) } }
     func clickCleanUp() { if state.canCleanUp { clean() } }
 
     var words: [String: Any] {
@@ -104,16 +106,16 @@ extension BookDocumentController: SyncedBooksLibrary {
         }
         return document?.sync
     }
-    func reveal(_ folder: URL) { Outside.show(folder) }
+    func reveal(_ folder: URL) { ports.show(folder) }
 }
 
 /// A window of the Mac in which something is done with synced books.
 struct SyncedBooksAsker: SyncedBooksAsking {
-    let window: NSWindow
+    let window: NSWindow, ports: AppPorts
     var isOpen: Bool { window.isVisible }
-    func ask(_ question: SyncQuestion) async -> Int { await AppPorts.answer(to: question, on: window) }
-    func tell(_ error: any Error) async { _ = await AppPorts.answer(to: NSAlert(error: error), on: window) }
+    func ask(_ question: SyncQuestion) async -> Int { await ports.answer(to: question, on: window) }
+    func tell(_ error: any Error) async { _ = await ports.answer(to: NSAlert(error: error), on: window) }
     func placeForDownload(named name: String) async -> URL? {
-        await AppPorts.place(.init(purpose: .downloadBook, title: "Download Book", prompt: "Download", name: name), on: window)
+        await ports.place(.init(purpose: .downloadBook, title: "Download Book", prompt: "Download", name: name), on: window)
     }
 }

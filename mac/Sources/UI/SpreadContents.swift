@@ -9,7 +9,7 @@ public final class SpreadContents {
     @ObservationIgnored public var onRemove: ((InspectorContentItem, InspectorContentItem) -> Void)?
     /// The local thumbnail file of a placed photo, or nil.
     @ObservationIgnored public var thumbnailPath: ((String) -> String?)?
-    public let fold = PanelFold("inspector.spreadContentsCollapsed")
+    public let fold: PanelFold
 
     public private(set) var items: [InspectorContentItem] = []
     public private(set) var title = "On this spread"
@@ -20,7 +20,7 @@ public final class SpreadContents {
 
     public private(set) var isEnabled = true
 
-    public init() {}
+    public init(_ preferences: PanelPreferences = PanelPreferences()) { fold = PanelFold("inspector.spreadContentsCollapsed", in: preferences) }
 
     public func apply(_ state: InspectorForm) {
         if isEnabled == state.readOnly { isEnabled = !state.readOnly }

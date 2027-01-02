@@ -7,7 +7,7 @@ import Observation
 public final class SidebarModel {
     public let header = SidebarHeaderModel()
     /// The book's own settings (the controller wires its commits).
-    public let settings = BookSettings()
+    public let settings: BookSettings
     public let list: SheetListModel
     private let workspace: BookWorkspace
 
@@ -25,7 +25,8 @@ public final class SidebarModel {
     private var added: Set<String> = []
     private var state: SheetList?
 
-    public init(workspace: BookWorkspace? = nil) {
+    public init(workspace: BookWorkspace? = nil, preferences: PanelPreferences = PanelPreferences()) {
+        settings = BookSettings(preferences)
         self.workspace = workspace ?? BookWorkspace()
         list = SheetListModel(workspace: self.workspace)
         header.perform = { [weak self] in self?.run($0.command) }

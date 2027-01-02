@@ -12,12 +12,12 @@ import UniformTypeIdentifiers
 @MainActor
 final class WelcomeWindow: NSWindowController, NSWindowDelegate {
     let state = WelcomeState()
-    private let recents: RecentBooks, synced: SyncedBooks, books: BookDocumentController
+    private let recents: RecentBooks, synced: SyncedBooks, books: BookDocumentController, ports: AppPorts
     /// Where those are that were looked for, and the one URL of each folder.
     private var places: [String: URL]?, resolved: [String: URL] = [:], looked: Set<String> = [], looking: Task<Void, Never>?, timer: Timer?
 
-    init(_ recents: RecentBooks, _ synced: SyncedBooks, _ books: BookDocumentController, _ updates: UpdatesState) {
-        (self.recents, self.synced, self.books) = (recents, synced, books)
+    init(_ recents: RecentBooks, _ synced: SyncedBooks, _ books: BookDocumentController, _ updates: UpdatesState, _ services: WindowServices) {
+        (self.recents, self.synced, self.books, ports) = (recents, synced, books, services.ports)
         let window = NSWindow([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         super.init(window: window)
         (window.title, window.titleVisibility, window.titlebarAppearsTransparent, window.isMovableByWindowBackground) = ("Welcome to ImageFlow", .hidden, true, true)
@@ -37,7 +37,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
             attempt { try await self.books.retitle(folder, title) }
         }
         let content = WelcomeContentView(state: state, icon: NSImage(named: NSImage.applicationIconName).map(Image.init(nsImage:))).overlay(alignment: .bottomTrailing) { UpdateNoticeView(state: updates) }
-        fillWindow(with: content, size: NSSize(width: 800, height: 470), minSize: NSSize(width: 660, height: 420), savedAs: "WelcomeWindow")
+        fillWindow(with: content, size: NSSize(width: 800, height: 470), minSize: NSSize(width: 660, height: 420), savedAs: services.preferences.frameName("WelcomeWindow"))
         recents.onChange = { [weak self] in self?.look() }
         synced.onChange { [weak self] in self?.show() }
         synced.app.onChange { [weak self] in if self?.window?.isVisible == true { self?.synced.refresh() } }
@@ -97,7 +97,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
     private func tell(_ error: any Error) {
         Logs.app("told the user: " + LogFile.words(of: error))
         guard (error as? CocoaError)?.code != .userCancelled, let window, window.isVisible else { return }
-        AppPorts.tell(error, on: window)
+        ports.tell(error, on: window)
     }
 
     private func perform(_ action: WelcomeBook.Action, _ book: WelcomeBook) {
@@ -106,13 +106,13 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
         case .open:
             guard let folder = book.folder else { return }
             books.openDocument(withContentsOf: folder, display: true) { [weak self] _, _, error in if let error { self?.tell(error) } }
-        case .showInFinder: if let folder = book.folder { Outside.show(folder) }
+        case .showInFinder: if let folder = book.folder { ports.show(folder) }
         // Asked for by the view.
         case .rename: break
         case .locate: attempt { [self] in try await locate(book, window) }
         case .manageSync: NSApp.sendAction(#selector(DocumentAppDelegate.showSyncedBooks(_:)), to: nil, from: nil)
         case .remove: if let id = book.recentID { recents.remove(id) }
-        case .download, .cancelDownload: if let row = synced.rows.first(where: { $0.id == book.syncedID }) { synced.perform(action == .download ? .download : .cancelDownload, on: row, SyncedBooksAsker(window: window)) }
+        case .download, .cancelDownload: if let row = synced.rows.first(where: { $0.id == book.syncedID }) { synced.perform(action == .download ? .download : .cancelDownload, on: row, SyncedBooksAsker(window: window, ports: ports)) }
         }
     }
 
@@ -130,7 +130,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
     }
     private func place(of book: WelcomeBook, _ window: NSWindow) async -> URL? {
         let asked = AppPorts.Opening(purpose: .locateBook, title: "Locate Book", message: "Where is “\(book.title)” now?", prompt: "Locate", types: [UTType(BookDocument.type)].compactMap(\.self))
-        return await AppPorts.open(asked, on: window)?.first
+        return await ports.open(asked, on: window)?.first
     }
 }
 
@@ -138,7 +138,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
 @MainActor
 final class RecentsMenu: NSObject, NSMenuDelegate {
     static let shared = RecentsMenu()
-    var recents: RecentBooks?
+    var recents: RecentBooks?, ports: AppPorts?
 
     static func item() -> NSMenuItem {
         let item = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: ""), menu = NSMenu(title: "Open Recent")
@@ -169,7 +169,7 @@ final class RecentsMenu: NSObject, NSMenuDelegate {
             let place = await RecentBooks.places(of: [book])[id]
             onRunLoop {
                 // The user finds it in the Welcome window, and says there where it is.
-                guard let place else { QuietChecks.beep(); return (NSApp.delegate as? DocumentAppDelegate)?.showWelcome(nil) ?? () }
+                guard let place else { self.ports?.beep(); return (NSApp.delegate as? DocumentAppDelegate)?.showWelcome(nil) ?? () }
                 let documents = NSDocumentController.shared
                 documents.openDocument(withContentsOf: place, display: true) { _, _, error in if let error { documents.presentError(error) } }
             }

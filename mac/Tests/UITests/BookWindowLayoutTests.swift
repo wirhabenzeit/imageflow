@@ -27,19 +27,48 @@ final class BookWindowLayoutTests: XCTestCase {
     func testTheNextWindowOpensAsTheLastOneAlsoWithWhatWasKeptBefore() throws {
         let name = "layout-" + UUID().uuidString, store = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { store.removePersistentDomain(forName: name) }
-        XCTAssertEqual(PanelPreferences.layout(in: store), BookWindowLayout())
+        let preferences = PanelPreferences(store)
+        XCTAssertEqual(preferences.layout, BookWindowLayout())
         store.set("compact", forKey: "panels.sidebar.mode")
         store.set(250.0, forKey: "panels.inspector.size")
         store.set(true, forKey: "canvas.grid")
         store.set(true, forKey: "canvas.columns.4")
         let layout = BookWindowLayout(modes: PanelModes(sidebar: .compact), inspectorWidth: 250, canvas: CanvasLayout(isGrid: true, columns: 4))
-        XCTAssertEqual(PanelPreferences.layout(in: store), layout)
+        XCTAssertEqual(preferences.layout, layout)
         let next = BookWindowLayout(modes: PanelModes(assets: .hidden), sidebarWidth: 300, inspectorWidth: 250, canvas: CanvasLayout(columns: 1))
-        PanelPreferences.save(next, in: store)
-        XCTAssertEqual(PanelPreferences.layout(in: store), next)
+        preferences.layout = next
+        XCTAssertEqual(preferences.layout, next)
         // The usual widths are a choice as well: nothing of the window before stays.
-        PanelPreferences.save(BookWindowLayout(), in: store)
-        XCTAssertEqual(PanelPreferences.layout(in: store), BookWindowLayout())
+        preferences.layout = BookWindowLayout()
+        XCTAssertEqual(preferences.layout, BookWindowLayout())
+    }
+
+    /// Two apps, or tests, in one process: neither hears of what the other chose, and one without defaults leaves the user's alone.
+    func testPreferencesAreApart() throws {
+        let name = "apart-" + UUID().uuidString, store = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        let kept = PanelPreferences(store), one = PanelPreferences(), two = PanelPreferences()
+        one.layout = BookWindowLayout(modes: PanelModes(sidebar: .hidden))
+        one.windowSize = CGSize(width: 900, height: 700)
+        kept.windowSize = CGSize(width: 1000, height: 800)
+        XCTAssertEqual(one.layout.modes.sidebar, .hidden)
+        XCTAssertEqual(two.layout, BookWindowLayout())
+        XCTAssertEqual(kept.layout, BookWindowLayout())
+        XCTAssertEqual([one, two, kept, PanelPreferences(store)].map { $0.windowSize?.width }, [900, nil, 1000, 1000])
+        // The panels of a window of each.
+        InspectorSections(preferences: one).aside.fold.isOpen = false
+        XCTAssertFalse(InspectorSections(preferences: one).aside.fold.isOpen)
+        XCTAssertTrue(InspectorSections(preferences: two).aside.fold.isOpen)
+        let strip = AssetStripModel(one), other = AssetStripModel(two)
+        let again = AssetStripModel(one), book = AssetState(photos: [], texts: [], book: "Aare")
+        strip.apply(book)
+        strip.updateView { $0.grouping = .day }
+        for strip in [other, again] { strip.apply(book) }
+        XCTAssertEqual([again, other].map(\.viewOptions.grouping), [.day, AssetViewOptions.standard.grouping])
+        XCTAssertEqual([one, two, kept].map { $0.frameName("Settings") }, [nil, nil, "Settings"])
+        one.forget()
+        XCTAssertEqual(one.layout, BookWindowLayout())
+        XCTAssertNil(one.windowSize)
     }
 
     func testALayoutIsReadAsItWasWrittenAndWithinItsLimits() throws {
@@ -49,9 +78,8 @@ final class BookWindowLayoutTests: XCTestCase {
     }
 
     func testAChoiceAboutABookGoesByItsID() {
-        let name = "test." + UUID().uuidString, id = UUID().uuidString
-        func flag(_ id: String?, _ folder: String) -> BookFlag { BookFlag(name, book: id, folder: folder) }
-        defer { for key in [id.lowercased(), "/One", "/Two"] { UserDefaults.standard.removeObject(forKey: name + "." + key) } }
+        let preferences = PanelPreferences(), name = "test", id = UUID().uuidString
+        func flag(_ id: String?, _ folder: String) -> BookFlag { BookFlag(name, book: id, folder: folder, in: preferences) }
         // As it was kept by the folder.
         flag(nil, "/One").set(true)
         XCTAssertTrue(flag(id, "/One").value)

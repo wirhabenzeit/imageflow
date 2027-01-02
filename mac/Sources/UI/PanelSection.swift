@@ -12,20 +12,21 @@ public enum PanelMetrics {
 @MainActor @Observable
 public final class PanelFold: Hashable {
     @ObservationIgnored private let preference: String
+    @ObservationIgnored private let preferences: PanelPreferences
     @ObservationIgnored public var onChange: (() -> Void)?
     /// How tall the section is, for the checks.
     @ObservationIgnored public var height: CGFloat = 0
     public var isOpen: Bool {
         didSet {
             guard isOpen != oldValue else { return }
-            PanelPreferences.setFlag(preference, !isOpen)
+            preferences.setFlag(preference, !isOpen)
             onChange?()
         }
     }
     /// `preference`: true for a section that is folded.
-    public init(_ preference: String) {
-        self.preference = preference
-        isOpen = !PanelPreferences.flag(preference)
+    public init(_ preference: String, in preferences: PanelPreferences) {
+        (self.preference, self.preferences) = (preference, preferences)
+        isOpen = !preferences.flag(preference)
     }
 
     nonisolated public static func == (a: PanelFold, b: PanelFold) -> Bool { a === b }
@@ -56,15 +57,9 @@ public struct PanelSection<Content: View>: View {
 
 /// A name in a side panel. It is one line at every width, and cut at its end where there is no room.
 public struct PanelLabel: View {
-    /// How tall each is shown, for the checks.
-    @MainActor public static var heights: [String: Double]? = CheckMode.isOn ? [:] : nil
-
     private let text: String
     public init(_ text: String) { self.text = text }
-    public var body: some View {
-        let label = Text(text).lineLimit(1).truncationMode(.tail)
-        if Self.heights == nil { label } else { label.onGeometryChange(for: Double.self) { $0.size.height } action: { Self.heights?[text] = $0 } }
-    }
+    public var body: some View { Text(text).lineLimit(1).truncationMode(.tail) }
 }
 
 /// The heading of a part of a side panel.

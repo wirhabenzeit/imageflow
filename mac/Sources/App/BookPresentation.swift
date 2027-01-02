@@ -60,7 +60,6 @@ final class BookPresentation: NSObject, NSWindowDelegate {
         observation = editing.observe(observer)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         fit()
-        QuietChecks.keepBack(window)
         window.makeKeyAndOrderFront(nil)
         engine.focus(view)
     }
@@ -131,11 +130,11 @@ final class PresentationWindow: NSWindow {
 extension BookWindowController {
     @objc func togglePresentation() {
         if let bookPresentation { return bookPresentation.end() }
-        guard let sheet = workspace.requestedSheetID else { return QuietChecks.beep() }
+        guard let sheet = workspace.requestedSheetID else { return ports.beep() }
         present(from: sheet)
     }
     @objc func presentFromBeginning() {
-        guard let first = workspace.sheets?.ids.first else { return QuietChecks.beep() }
+        guard let first = workspace.sheets?.ids.first else { return ports.beep() }
         present(from: first)
     }
 

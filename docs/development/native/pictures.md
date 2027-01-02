@@ -125,7 +125,7 @@ manifest counts as a name, so a field of a later version keeps its file. Manage 
 
 ### The asset strip
 
-`StripAssets` (`Sources/App/`) puts together
+`StripAssets` (`Sources/Panels/`) puts together
 
 - what the book says (`BookSources`, `Sources/BookCore/Live/`): its photos, texts and parameter files, where each is used or set aside, and the types of file its template takes;
 - how each picture is (`OpenBookPictures.details()`): state, thumbnail, size, date, rating and the rest of its fact;
@@ -276,7 +276,7 @@ as files. The app reads the libraries itself, one set for all its windows: see
   Pictures whose provider is not ready show a loading state in the strip (`AssetItem.isPending`). While the user is editing
   in the page (an open inline text, crop, element or parameter editor, or a spread being dragged: the page tells the app, event
   `editing`), changes of pictures wait.
-- **Import from Photos…** asks for access through the same library (`PhotosLibraries.shared`), so the answer to the
+- **Import from Photos…** asks for access through the same library (`WindowServices.photos`), so the answer to the
   system prompt counts for all windows, as for the open-time ask.
 - **The prompt names ImageFlow only when ImageFlow is the responsible app.** macOS asks the app that started the
   process. `node mac/run.mjs` starts the app as a child of the terminal, so the terminal answers for it: Photos pictures

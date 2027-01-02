@@ -86,7 +86,7 @@ final class WindowRestorationAppTests: AppTestCase {
     }
 
     func testTwoBooksComeBackAsEachWasArranged() async throws {
-        let one = try await open(starterBook("One")), two = try await open(starterBook("Two")), usual = PanelPreferences.noted
+        let one = try await open(starterBook("One")), two = try await open(starterBook("Two")), usual = preferences.layout
         for (document, book) in [one, two] { try await wait(for: "the sheets") { !book.canvas.document.sheets.isEmpty && document.book === book } }
         one.book.sidebar.setMode(.compact)
         one.book.canvasShows.setLayout(grid: true, columns: 3)
@@ -98,12 +98,12 @@ final class WindowRestorationAppTests: AppTestCase {
         XCTAssertFalse(one.book.workspace.isFocusMode)
         let layouts = [BookWindowLayout(modes: PanelModes(sidebar: .compact), canvas: CanvasLayout(isGrid: true, columns: 3)), BookWindowLayout(modes: PanelModes(assets: .compact, inspector: .hidden))]
         XCTAssertEqual([one, two].map(\.book.workspace.layout), layouts)
-        XCTAssertNotEqual(PanelPreferences.noted, usual)
-        XCTAssertEqual(PanelPreferences.noted, layouts[1], "The next new window opens as the one arranged last")
+        XCTAssertNotEqual(preferences.layout, usual)
+        XCTAssertEqual(preferences.layout, layouts[1], "The next new window opens as the one arranged last")
 
         let archives = try [one, two].map { try archive($0.book) }
         for (document, _) in [one, two] { try await close(document) }
-        let kept = PanelPreferences.noted
+        let kept = preferences.layout
         for (archive, layout) in zip(archives, layouts) {
             let answer = await restore(archive)
             let window = try XCTUnwrap(answer.window), document = try XCTUnwrap(controller.books.first { $0.book?.bookWindow === window }), book = try XCTUnwrap(document.book)
@@ -116,7 +116,7 @@ final class WindowRestorationAppTests: AppTestCase {
             XCTAssertEqual([book.sidebar.model.isCompact, book.assetStrip.compact], [layout.modes.sidebar == .compact, layout.modes.assets == .compact])
             XCTAssertEqual(book.canvas.document.columns, layout.canvas.isGrid ? layout.canvas.columns : 1)
         }
-        XCTAssertEqual(PanelPreferences.noted, kept, "Opening a window again is no choice for the next one")
+        XCTAssertEqual(preferences.layout, kept, "Opening a window again is no choice for the next one")
     }
 
     func testAWindowKeptWithoutALayoutOrWithOneThatCannotBeReadOpensAsANewOne() async throws {

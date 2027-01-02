@@ -184,18 +184,6 @@ final class InspectorViewsTests: XCTestCase {
         XCTAssertEqual(state.shown.fit, .full)
     }
 
-    func testLabelsAreMeasuredForTheChecksAlone() {
-        let before = PanelLabel.heights
-        defer { PanelLabel.heights = before }
-        PanelLabel.heights = nil
-        _ = show(PanelLabel("Unmeasured"))
-        XCTAssertNil(PanelLabel.heights)
-        window.close()
-        PanelLabel.heights = [:]
-        _ = show(PanelLabel("Measured"))
-        XCTAssertGreaterThan(PanelLabel.heights?["Measured"] ?? 0, 5)
-    }
-
     // MARK: The bar's menu for files
 
     func testTheMenuForFilesComesWithItsAction() {
@@ -267,19 +255,18 @@ final class InspectorViewsTests: XCTestCase {
 
     func testTheInspectorScrollsAndBackToItsTop() throws {
         let sections = InspectorSections()
-        sections.followsScroll = true
         sections.aside.fold.isOpen = true
         sections.aside.apply(title: "Set aside", rows: (0 ..< 30).map { .init(name: "\($0)", place: "", photo: nil, targets: [], noTarget: "None") })
         let view = show(InspectorView(sections: sections), height: 300)
-        func offset() -> CGFloat? { sections.scrolled.map { $0.contentOffset.y + $0.contentInsets.top } }
+        let scroller = try XCTUnwrap(views(NSScrollView.self, in: view).first)
+        func offset() -> CGFloat { scroller.contentView.bounds.minY + scroller.contentInsets.top }
         XCTAssertEqual(offset(), 0)
-        XCTAssertGreaterThan(sections.scrolled?.contentSize.height ?? 0, 600)
+        XCTAssertGreaterThan(scroller.documentView?.frame.height ?? 0, 600)
         sections.scroll(to: 120)
         eventually("there") { offset() == 120 }
         sections.scroll(to: 0)
         eventually("back") { offset() == 0 }
         // The user scrolls, after which the same request counts again.
-        let scroller = try XCTUnwrap(views(NSScrollView.self, in: view).first)
         scroller.contentView.scroll(to: NSPoint(x: 0, y: 200))
         eventually("where the user went") { offset() == 200 }
         sections.scroll(to: 0)

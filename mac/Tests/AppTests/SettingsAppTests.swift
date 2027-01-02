@@ -4,6 +4,7 @@ import AppKit
 import ImageFlowSyncSetup
 import ImageFlowUI
 import ImageFlowUpdates
+import ImageFlowSyncSchedule
 import XCTest
 
 /// The Settings window over settings in a folder of its own: its panes, and what each choice writes (mac/checks/settings.mjs).
@@ -32,12 +33,12 @@ final class SettingsAppTests: AppTestCase {
     private func make(_ prepare: (NativeSettings) throws -> Void = { _ in }) throws -> Made {
         let userData = folder.appendingPathComponent("settings", isDirectory: true), kept = NativeSettings.ofApp(userData), setup = try XCTUnwrap(controller.setup)
         try prepare(kept)
-        let templates = AppTemplates(userData, engine: setup.engine)
-        let sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil) { templates }
-        let agents = AgentAccess(userData, controller) { templates }, updates = AppUpdates(kept)
+        let templates = AppTemplates(userData, engine: setup.engine, caches: services.caches, trash: services.trashTemplate)
+        let sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncTiming(), compiled: services.caches.compiledTemplates) { templates }
+        let agents = AgentAccess(userData, controller) { templates }, updates = AppUpdates(kept, services.updates)
         agents.start()
         updates.start()
-        let made = Made(window: SettingsWindow(agents, sync, updates.state, userData: userData, pictures: nil), kept: kept, sync: sync, agents: agents, updates: updates)
+        let made = Made(window: SettingsWindow(agents, sync, updates.state, userData: userData, pictures: nil, isShowingBooksWithWebKit: false, services: services), kept: kept, sync: sync, agents: agents, updates: updates)
         self.made = made
         made.window.showWindow(nil)
         return made

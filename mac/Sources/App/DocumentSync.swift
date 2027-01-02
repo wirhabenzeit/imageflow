@@ -20,7 +20,7 @@ final class DocumentSyncWindow: BookSyncWindow {
         let session = document.session, pictures = document.editing.pictures.map { pictures in
             pictures.forSync { [weak document] in await document?.book?.syncCover() }
         }
-        let id = await app.scheduler.opened(opening, SyncableBook(session: session, pictures: pictures, templates: AppSync.compiledTemplates()))
+        let id = await app.scheduler.opened(opening, SyncableBook(session: session, pictures: pictures, templates: app.compiledTemplates))
         app.logger.names[id] = SyncLogger.bookID(in: await session.current.snapshot.folder)
         let window = DocumentSyncWindow(document), model = await BookSyncModel.following(id, session, in: app, window: window)
         window.listen(for: model)

@@ -1,15 +1,14 @@
 import CoreGraphics
-import ImageFlowBookCore
 import Observation
 import SwiftUI
 
 /// The Inspector: the sections of the selected sheet, of the photo that is selected on it, or of an asset.
 @MainActor @Observable
 public final class InspectorSections {
-    public let layouts = PanelFold("inspector.pageTemplateCollapsed"), layoutPicker = LayoutPickerModel()
-    public let contents = SpreadContents(), parameters = ParameterInspector(), photo = SelectedPhoto(), asset = AssetInspectorModel()
+    public let layouts: PanelFold, layoutPicker = LayoutPickerModel()
+    public let contents: SpreadContents, parameters: ParameterInspector, photo = SelectedPhoto(), asset = AssetInspectorModel()
     /// Content that no layout on show has a box for, and what other content replaced.
-    public let aside = KeptContents("inspector.keptCollapsed"), replaced = KeptContents("inspector.replacedCollapsed")
+    public let aside: KeptContents, replaced: KeptContents
     /// The sidebar is a rail: the layouts alone, and signs for the contents.
     public var isCompact: Bool { workspace.inspectorMode == .compact }
     /// Says what the Inspector is about.
@@ -19,7 +18,13 @@ public final class InspectorSections {
     /// An asset was selected last, and not a sheet.
     public var isAssetSelected: Bool { if case .asset = workspace.inspectorSubject { true } else { false } }
 
-    public init(workspace: BookWorkspace? = nil) { self.workspace = workspace ?? BookWorkspace() }
+    /// `preferences`: which sections are folded.
+    public init(workspace: BookWorkspace? = nil, preferences: PanelPreferences = PanelPreferences()) {
+        self.workspace = workspace ?? BookWorkspace()
+        layouts = PanelFold("inspector.pageTemplateCollapsed", in: preferences)
+        (contents, parameters) = (SpreadContents(preferences), ParameterInspector(preferences))
+        (aside, replaced) = (KeptContents("inspector.keptCollapsed", in: preferences), KeptContents("inspector.replacedCollapsed", in: preferences))
+    }
 
     public var showsPhoto: Bool { isPhotoSelected && !isCompact }
     public var showsAsset: Bool { isAssetSelected && !isCompact && asset.item != nil }
@@ -29,9 +34,6 @@ public final class InspectorSections {
     public func shows(_ kept: KeptContents) -> Bool { !isCompact && showsSheet && !kept.rows.isEmpty }
     /// Where the Inspector is scrolled to.
     var position = ScrollPosition()
-    /// What the scroll view says of itself, for the checks. Followed only where `followsScroll` was set before the view was made.
-    @ObservationIgnored public internal(set) var scrolled: ScrollGeometry?
-    @ObservationIgnored var followsScroll = CheckMode.isOn
 
     /// `y`: from the first section at the toolbar's lower edge, which is 0.
     public func scroll(to y: CGFloat) {
@@ -68,7 +70,6 @@ public struct InspectorView: View {
         }
         .scrollPosition($sections.position)
         .scrollBounceBehavior(.basedOnSize)
-        .modifier(ScrollFollower(sections: sections))
         // Plain colours, as those of the grid of layouts.
         .environment(\.backgroundMaterial, nil)
     }
@@ -80,13 +81,6 @@ public struct InspectorView: View {
         }
         .padding(.horizontal, sections.isCompact ? 8 : PanelMetrics.inset)
         .measured { fold.height = $0 }
-    }
-}
-
-private struct ScrollFollower: ViewModifier {
-    let sections: InspectorSections
-    func body(content: Content) -> some View {
-        if sections.followsScroll { content.onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { sections.scrolled = $1 } } else { content }
     }
 }
 

@@ -5,14 +5,14 @@ import ImageFlowUI
 import QuartzCore
 
 /// How the sidebar, the assets and the Inspector open, close and change their mode: alike, with the time and curve that the system's
-/// own Inspector takes. Nothing moves in a window that nobody sees, with Reduce Motion, or in the checks, which read the
-/// layout right after a change.
+/// own Inspector takes. Nothing moves in a window that nobody sees or
+/// with Reduce Motion (`AppPorts.isAttended`: a check reads the layout right after a change).
 @MainActor
 enum PanelMotion {
     static let duration: TimeInterval = 0.25
 
     static func isOn(in window: NSWindow?) -> Bool {
-        window?.occlusionState.contains(.visible) == true && !BookJobs.automated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        window?.occlusionState.contains(.visible) == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 }
 
@@ -22,6 +22,8 @@ final class SidePane {
     let widths: ClosedRange<CGFloat>
     private let isLeading: Bool
     private let workspace: BookWorkspace
+    /// Whether it may move as it opens and closes.
+    private let slides: Bool
     private let usual: CGFloat
     private weak var contentView: NSView?
     weak var splitItem: NSSplitViewItem?
@@ -53,8 +55,9 @@ final class SidePane {
     var onLayout: (() -> Void)?
     var onSettled: (() -> Void)?
 
-    init(in workspace: BookWorkspace, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
+    init(in workspace: BookWorkspace, slides: Bool, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
         self.workspace = workspace
+        self.slides = slides
         self.contentView = content
         self.isLeading = isLeading
         self.widths = widths
@@ -86,7 +89,7 @@ final class SidePane {
         mode = next
         onLayout?()
 
-        let allowAnimation = animated && PanelMotion.isOn(in: contentView?.window)
+        let allowAnimation = animated && slides && PanelMotion.isOn(in: contentView?.window)
         applyToSplitView(next, animated: allowAnimation, generation: generation)
 
         if isOther { onMode?(next) }
@@ -244,8 +247,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
         self.inspectorContent = pane
         self.statusBarContent = statusBar
 
-        self.sidebar = SidePane(in: book.workspace, content: list, isLeading: true, widths: 180...340, usual: 220)
-        self.inspector = SidePane(in: book.workspace, content: pane, isLeading: false, widths: 240...360, usual: 280)
+        self.sidebar = SidePane(in: book.workspace, slides: book.ports.isAttended, content: list, isLeading: true, widths: 180...340, usual: 220)
+        self.inspector = SidePane(in: book.workspace, slides: book.ports.isAttended, content: pane, isLeading: false, widths: 240...360, usual: 280)
 
         let setupDrop: (FileDropView) -> Void = { [weak book] dropView in
             dropView.assets = { [weak book] in book?.assets }

@@ -1,5 +1,4 @@
 import Foundation
-import ImageFlowBookCore
 import ImageFlowUI
 
 /// Where the signed appcast of a channel is. Sparkle reads it and chooses from it; scripts/generate-update-feeds.mjs publishes it (docs/development/native-release.md, Updates).
@@ -8,8 +7,8 @@ public enum Appcast {
     /// What Sparkle may take besides the releases of no channel, which are the final ones. By this a beta is not offered on stable, even if it got into that file.
     public static func allowed(_ channel: UpdateChannel) -> Set<String> { channel == .beta ? [UpdateChannel.beta.rawValue] : [] }
 
-    /// The real feed is only for the app that users have: no check, test or development build asks it for anything.
-    public static func mayRequest(_ url: URL, isUsersApp: Bool = CheckMode.isRelease && !CheckMode.isAsked) -> Bool {
+    /// The real feed is only for the app that users have: no check, test or development build asks it for anything. `isUsersApp`: whether this is that app.
+    public static func mayRequest(_ url: URL, isUsersApp: Bool) -> Bool {
         let host = url.host()?.lowercased() ?? "", isReal = ["imageflow.uk", "wirhabenzeit.github.io"].contains { host == $0 || host.hasSuffix("." + $0) }
         return isReal ? isUsersApp && url.scheme == "https" : url.scheme == "https" || !isUsersApp && host == "127.0.0.1"
     }

@@ -267,7 +267,7 @@ private extension PictureFactsAppTests {
     }
 
     /// The sheets of each drawing of the book that drew any again; "all" for a book that was loaded anew.
-    func drawn(_ book: BookWindowController) -> [[String]] { book.changesHeard.map { $0 as? [String] ?? ["all"] }.filter { !$0.isEmpty } }
+    func drawn(_ book: BookWindowController) -> [[String]] { drawings(of: book) }
     func finished(_ book: BookWindowController, line: UInt = #line) async throws {
         try await wait(for: "the previews", within: 90, line: line) { book.previewTask == nil && !book.canvas.document.sheets.isEmpty && book.canvas.document.sheets.allSatisfy(\.isReadable) }
     }
