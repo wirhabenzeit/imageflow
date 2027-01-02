@@ -108,7 +108,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         if !BookJobs.automated { NSApp.activate() }
         if let book = controller.frontBook?.book {
             book.bookWindow.makeKeyAndOrderFront(nil)
-            return book.take(sent: sent)
+            return book.assetOperations.take(sent: sent)
         }
         let alert = NSAlert()
         alert.messageText = "Open a book for \(sent.photos.count == 1 ? "one photo" : "\(sent.photos.count) photos") from Lightroom Classic"
@@ -119,7 +119,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         controller.beginOpenPanel { [weak self] urls in
             guard let self, let url = urls?.first else { return }
             controller.openDocument(withContentsOf: url, display: true) { [weak self] document, _, error in
-                if let error { _ = self?.controller.presentError(error) } else if let book = (document as? BookDocument)?.book { book.take(sent: sent) }
+                if let error { _ = self?.controller.presentError(error) } else if let book = (document as? BookDocument)?.book { book.assetOperations.take(sent: sent) }
             }
         }
     }

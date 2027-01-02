@@ -143,7 +143,7 @@ extension BookWindowController: CanvasDropTarget {
         // Read before anything else is dragged.
         let photos = paths.contains(where: PhotosDrop.isInLibrary) ? PhotosLibraries.shared.dragged() : []
         report(promised == nil ? "Importing files…" : "Receiving files…")
-        changeSources { [weak self] editing in
+        assetOperations.changeSources { [weak self] editing in
             defer { if let promised { try? FileManager.default.removeItem(at: promised.folder) } }
             var paths = paths
             if let promised {

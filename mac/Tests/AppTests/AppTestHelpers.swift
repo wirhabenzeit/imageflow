@@ -205,7 +205,7 @@ struct MenuBar {
         if let target = target as? NSMenuItemValidation { return target.validateMenuItem(item) }
         return (target as? NSUserInterfaceValidations)?.validateUserInterfaceItem(item) ?? true
     }
-    private func target(of item: NSMenuItem) -> AnyObject? {
+    func target(of item: NSMenuItem) -> AnyObject? {
         guard let action = item.action else { return nil }
         if let target = item.target { return target }
         var next: NSResponder? = window.map { $0.firstResponder ?? $0 }

@@ -161,13 +161,13 @@ extension BookWindowController {
         let isPhoto = ask.kind == "photo"
         if ask.action == "edit", !isPhoto {
             guard acceptsEdits else { return BookEditing.unsupported }
-            editText(ask.id)
+            assetOperations.editText(ask.id)
             return nil
         }
         switch ask.action {
         case "show-assets": return showInAssets(isPhoto ? .photo : .text, ask.id) ? nil : "The book has no such " + ask.kind + " any more."
-        case "show-lightroom": showInLightroom(photoIDs: [ask.id]); return nil
-        case "show-photos": showInPhotos([ask.id]); return nil
+        case "show-lightroom": assetOperations.showInLightroom(photoIDs: [ask.id]); return nil
+        case "show-photos": assetOperations.showInPhotos([ask.id]); return nil
         default: break
         }
         let asset = assets?[AssetKey(isPhoto ? .photo : .text, ask.id)], path = asset.map { $0.shownPath ?? "" }
@@ -179,7 +179,7 @@ extension BookWindowController {
             if assetStrip.model.activeTab != (isPhoto ? .photo : .text) { assetStrip.model.setTab(isPhoto ? .photo : .text) }
             guard assetStrip.quickLook(id: ask.id) else { return "The file cannot be shown." }
         case "reveal": if !BookJobs.automated { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-        case "open-app": return isPhoto ? nil : asset.flatMap(openText)
+        case "open-app": return isPhoto ? nil : asset.flatMap(assetOperations.openText)
         case "open": if !BookJobs.automated, !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
         default: return "Not available in the native editor yet."
         }

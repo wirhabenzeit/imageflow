@@ -270,7 +270,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         check.goToSheet = { [weak self] in self?.goToSheet($0) }
         check.page = { [weak self] in self?.editorBridge.page }
         check.state.thumbnailPath = { [weak self] in self?.thumbnailPath(forPhoto: $0) }
-        check.state.onLocateFolder = { [weak self] in self?.locateMissingAssets() }
+        check.state.onLocateFolder = { [weak self] in self?.assetOperations.locateMissingAssets() }
         return check
     }
 
@@ -292,7 +292,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         assetStrip.onCommand = { [weak self] in self?.assetOperations.run($0, $1) }
         assetStrip.canPlace = { [weak self] in self?.editorBridge.editorShowsSheet ?? false }
         assetStrip.onImportFiles = { [weak self] files, mode in self?.importDropped(files, mode: mode) }
-        assetStrip.programOf = { [weak self] in self?.program(of: $0) }
+        assetStrip.programOf = { [weak self] in self?.assetOperations.program(of: $0) }
         assetStrip.onChoose = { [weak self] in
             guard let self else { return }
             inspector?.asset.strip(selected: assetStrip.selectedIDs, assetStrip.model.activeTab)
@@ -314,7 +314,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// What a command of the menu bar is sent to, where a part of the window has it (`NSApplication.targetForAction`). The toolbar sends the same to the same.
     /// While a presentation has the keys only the zoom is offered, which is the presentation's then: nothing is to open a panel under it.
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
-        let owners: [NSObject?] = [canvasShows, sidebar, inspector, assetsPane, jobs]
+        let owners: [NSObject?] = [canvasShows, sidebar, inspector, assetsPane, assetOperations, jobs]
         if let owner = owners.compactMap(\.self).first(where: { $0.responds(to: action) }), !presentationHasKeys || Self.zoomCommands.contains(action) { return owner }
         return super.supplementalTarget(forAction: action, sender: sender)
     }
@@ -527,7 +527,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         assetStrip.model.apply(next)
         assetManager?.refresh()
         showImported()
-        askForPhotosAccessIfNeeded(next)
+        assetOperations.askForPhotosAccessIfNeeded(next)
         inspector?.refreshPhotoChoices()
     }
 
@@ -604,13 +604,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        // Nothing that changes the book runs in one that is open for reading only, or not open yet.
-        if !acceptsEdits, let action = menuItem.action, [
-            #selector(runImportPanel), #selector(importFromPhotos), #selector(importSelectedFromLightroom),
-            #selector(retrySources), #selector(locateMissingAssets), #selector(locateChosenAsset), #selector(toggleCopiesImports),
-            #selector(copyChosenIntoBook), #selector(copyAllIntoBook),
-        ].contains(action) { return false }
-        if let offered = offersPresentation(menuItem) ?? assetOperations.offers(menuItem) { return offered }
+        if let offered = offersPresentation(menuItem) { return offered }
         if menuItem.action == #selector(runSpreadCommand(_:)) {
             guard let command = menuItem.representedObject as? SpreadCommand else { return false }
             if command == .duplicate || command == .delete { menuItem.title = SpreadCommandRules.title(command == .delete ? "Delete" : "Duplicate", for: workspace.sheets(for: command).count) }

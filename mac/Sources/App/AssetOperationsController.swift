@@ -12,11 +12,12 @@ import UniformTypeIdentifiers
 
 /// What a book window does with the photos, texts and files of its book: importing them from files, Apple Photos and Lightroom Classic, finding those that were
 /// moved, and removing, renaming and copying them. The dialogs are sheets of the window that the command came from (`askingWindow`).
+/// The commands of the Assets menu come here through the responder chain, and the panels and the page call it.
 ///
 /// Of Lightroom Classic and Apple Photos the library names the photos that were chosen, and one edit puts them on the book's list. Their previews and facts come as
 /// those of all other pictures do (`DocumentPictures`).
 @MainActor
-final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate {
+final class AssetOperationsController: NSObject, NSMenuItemValidation, PHPickerViewControllerDelegate {
     private unowned let book: BookWindowController
     /// Whether the app has asked, since it started, for a book that holds photos it could not read.
     private static var askedForPhotos = false
@@ -46,7 +47,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
 
     /// The strip's and the menu's Import…: the panel the Electron app shows, files and folders together, with
     /// its "Copy into book" accessory checked as the book's policy says (ADR 0011; unchecked links).
-    func runImportPanel() {
+    @objc func runImportPanel() {
         guard book.acceptsEdits else { return }
         let panel = NSOpenPanel()
         panel.title = "Import"
@@ -73,7 +74,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     }
 
     /// Copy Imported Files into Book, of the Assets menu.
-    func toggleCopiesImports() {
+    @objc func toggleCopiesImports() {
         guard let assets = book.assets else { return }
         let copies = assets.importMode == .link
         changeSources { try await $0.set(copiesImports: copies) }
@@ -81,9 +82,14 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
 
     // MARK: - Apple Photos
 
+    /// The Photos privacy pane of System Settings. The system asks once, after that only this gives access to the library.
+    static let photosPrivacySettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!
+    /// The library of this Mac; nil in a build without it.
+    private var photosLibrary: (any PhotosLibraryPort)? { PhotosLibraries.shared }
+
     /// Import from Photos… (ADR 0013): the system photo picker as a sheet on this window. Picking needs no
     /// access; naming the photos (their archival cloud identifiers) does.
-    func importFromPhotos() {
+    @objc func importFromPhotos() {
         guard book.acceptsEdits else { return }
         guard #available(macOS 15.2, *) else {
             book.alertSheet("Photos from Apple Photos need macOS 15.2 or later.",
@@ -91,7 +97,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
             return
         }
         // Through the app's Photos library, so that an answer to the system prompt is its status: the pictures imported here do not show as unreadable.
-        let library = book.photosLibrary
+        let library = photosLibrary
         switch library?.status ?? "unsupported-build" {
         case "authorized":
             showPhotosPicker()
@@ -161,7 +167,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     func askForPhotosAccessIfNeeded(_ state: AssetState) {
         guard !Self.askedForPhotos,
               state.photos.contains(where: { $0.provider == .photos && $0.state == .denied }),
-              let library = book.photosLibrary, library.status == "notDetermined" else { return }
+              let library = photosLibrary, library.status == "notDetermined" else { return }
         Self.askedForPhotos = true
         Task { @MainActor in _ = await library.requestAccess() }
     }
@@ -169,7 +175,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     /// Allow Access to Photos…, the repair menu item of photos the library of which ImageFlow may not read: asks the
     /// system while it has not been asked, else says where access is given. Once it is, the book reads its photos again.
     func allowPhotosAccess() {
-        guard let library = book.photosLibrary else { return }
+        guard let library = photosLibrary else { return }
         Task { @MainActor [weak self] in
             var access = library.status
             if access == "notDetermined" { access = await library.requestAccess() }
@@ -187,7 +193,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
                 // Where it was refused (or limited), only System Settings can give it.
                 self.book.alertSheet("Allow ImageFlow to read your Photos library",
                     detail: "ImageFlow links photos from Photos and reads them as they are when the book is shown or printed. It never changes them. Allow it in System Settings → Privacy & Security → Photos.",
-                    buttons: [("Open System Settings", { NSWorkspace.shared.open(BookWindowController.photosPrivacySettings) })])
+                    buttons: [("Open System Settings", { NSWorkspace.shared.open(Self.photosPrivacySettings) })])
             }
         }
     }
@@ -196,7 +202,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
 
     /// Import Selected from Lightroom Classic…: the plugin answers with the catalog's selection; the dialogs
     /// match the Electron app's, minus its Settings window.
-    func importSelectedFromLightroom() {
+    @objc func importSelectedFromLightroom() {
         guard book.acceptsEdits else { return }
         importFromLightroom()
     }
@@ -280,7 +286,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
 
     /// The plugin is not connected: opens Lightroom Classic, or first installs the plugin where that helps.
     private func offerLightroom() {
-        let open = ("Open Lightroom Classic", { [book] in book.launchLightroomClassic() })
+        let open: (String, () -> Void) = ("Open Lightroom Classic", { [weak self] in self?.launchLightroomClassic() })
         guard let lightroom = Self.lightroom, case let status = lightroom.pluginStatus(), status.canInstall else {
             return book.alertSheet("Lightroom Classic is not connected",
                                    detail: "Open Lightroom Classic, select the photos to add, and choose Import Selected from Lightroom Classic… again.", buttons: [open])
@@ -303,7 +309,7 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     // MARK: - Missing originals
 
     /// The repair menu's Retry: the book reads its sources again, as the Electron asset menu's Retry does.
-    func retrySources() {
+    @objc func retrySources() {
         guard let pictures = editing.pictures else { return book.refuseUnsupported() }
         book.report("Looking for the missing sources again…")
         pictures.retry()
@@ -329,20 +335,22 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
         }
     }
 
-    /// The menu's Locate…, for the strip's selection: one asset identified by (kind, id), revalidated through `AssetCommandRules`.
-    func locateChosenAsset() {
-        let selected = book.assetStrip.selectedKeys
-        guard let state = book.assets, selected.count == 1, let chosen = state[selected[0]].map(Self.subject),
-              AssetCommandRules.allows(.locate, for: [chosen], in: AssetCommandContext(acceptsEdits: book.acceptsEdits)) else {
-            QuietChecks.beep()
-            return
-        }
+    /// The menu's Locate…, for the strip's selection.
+    @objc func locateChosenAsset() {
+        guard let chosen = chosenToLocate else { return QuietChecks.beep() }
         locateAsset(kind: chosen.kind, id: chosen.id)
+    }
+    /// The one asset chosen in the strip, by kind and ID, if `AssetCommandRules` lets it be located.
+    private var chosenToLocate: AssetSubject? {
+        let selected = book.assetStrip.selectedKeys
+        guard selected.count == 1, let asset = book.assets?[selected[0]] else { return nil }
+        let chosen = AssetSubject(asset, hasFile: asset.shownPath != nil)
+        return AssetCommandRules.allows(.locate, for: [chosen], in: AssetCommandContext(acceptsEdits: book.acceptsEdits)) ? chosen : nil
     }
 
     /// The repair menu's Locate Folder…: every missing source the chosen folder holds is located and approved,
     /// not only the selected ones (F-045).
-    func locateMissingAssets() { askForFolder(on: book.askingWindow) }
+    @objc func locateMissingAssets() { askForFolder(on: book.askingWindow) }
 
     private func askForFolder(on window: NSWindow) {
         let panel = NSOpenPanel()
@@ -375,13 +383,13 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
         switch command {
         // Each list has its own.
         case .quickLook: break
-        case .edit: if let first = ids.first { book.editText(first) }
+        case .edit: if let first = ids.first { editText(first) }
         case .placeOnCurrentSpread: if let first = items.first { book.placeAssets(kind: first.kind, ids: ids) }
         case .goTo(let sheet): book.goToSheet(sheet)
         case .rename: if let item = items.first { renameAsset(kind: item.kind, id: item.source, currentName: item.fileName) }
         case .copyIntoBook: copyIntoBook(items.map(\.id.text))
         case .reveal: reveal(items.compactMap(\.shownPath))
-        case .openInApp: if let text = items.first.flatMap({ book.assets?[$0.id] }), let problem = book.openText(text) { book.alertSheet(problem, detail: nil) }
+        case .openInApp: if let text = items.first.flatMap({ book.assets?[$0.id] }), let problem = openText(text) { book.alertSheet(problem, detail: nil) }
         case .showInLightroom: showInLightroom(photoIDs: ids)
         case .refreshLightroom: refreshFromLightroom(ids)
         case .showInPhotos: showInPhotos(ids)
@@ -472,9 +480,36 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
     func addText(_ file: String) {
         changeSources { [weak self] editing in
             let (words, id) = try await editing.newText(file)
-            self?.book.editText(id)
+            self?.editText(id)
             return words
         }
+    }
+
+    // MARK: - Texts
+
+    /// Edit Text…: in a window of its own.
+    func editText(_ id: String) {
+        guard book.acceptsEdits else { return book.refuseUnsupported() }
+        book.textEditors.edit(id)
+    }
+    /// The program that the folder of a linked text belongs to, and what opens the text there.
+    func program(of text: AssetItem) -> (name: String, open: () -> Void)? {
+        guard text.provider == .linked, let path = text.path, let address = Obsidian.address(of: path) else { return nil }
+        return ("Obsidian", { [weak self] in self?.openInObsidian(address) })
+    }
+    private func openInObsidian(_ address: URL) {
+        if BookJobs.automated { return book.filesOpened.append(address.absoluteString) }
+        if !NSWorkspace.shared.open(address) { book.alertSheet("Obsidian could not be opened", detail: "Is it installed?") }
+    }
+    /// Opens a text's file in its own program. Returns why it could not.
+    func openText(_ text: AssetItem) -> String? {
+        if let program = program(of: text) {
+            program.open()
+            return nil
+        }
+        guard let path = text.path, FileManager.default.fileExists(atPath: path) else { return "The text’s file is missing." }
+        if BookJobs.automated { book.filesOpened.append("open " + (path as NSString).lastPathComponent) } else if !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
+        return nil
     }
 
     // MARK: - Copy into Book
@@ -521,7 +556,8 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
         alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
     }
 
-    func copyChosenIntoBook() { copyIntoBook(book.assetStrip.selectedIDs.map { AssetKey(book.assetStrip.model.activeTab, $0).text }) }
+    @objc func copyAllIntoBook() { copyIntoBook(nil) }
+    @objc func copyChosenIntoBook() { copyIntoBook(book.assetStrip.selectedIDs.map { AssetKey(book.assetStrip.model.activeTab, $0).text }) }
 
     var canCopyChosen: Bool { !question(of: Set(book.assetStrip.selectedIDs.map { AssetKey(book.assetStrip.model.activeTab, $0).text })).keys.isEmpty }
 
@@ -538,30 +574,25 @@ final class AssetOperationsController: NSObject, PHPickerViewControllerDelegate 
 
     private static func subject(_ asset: AssetItem) -> AssetSubject { AssetSubject(asset, hasFile: asset.shownPath != nil) }
 
-    /// Whether an item of the Assets menu that is about the book's sources has something to act on; nil for every other item. Retry and Locate Folder… need a
-    /// source that is genuinely unavailable (never while still loading); Locate… asks `AssetCommandRules` for the strip's single `(kind, id)` selection.
-    func offers(_ menuItem: NSMenuItem) -> Bool? {
-        let context = AssetCommandContext(acceptsEdits: book.acceptsEdits)
-        func hasBroken(in state: AssetState, requiring repair: AssetRepair? = nil) -> Bool {
-            [state.photos, state.texts, state.files].contains { $0.contains { !$0.isAvailable && !$0.isPending && repair.map($0.repairs.contains) != false } }
+    /// Whether an item of the Assets menu has something to act on. AppKit asks this, as the menu's command comes here (`BookWindowController.supplementalTarget`).
+    /// Nothing that changes the book runs in one that is open for reading only, or not open yet. Retry and Locate Folder… need a source that is genuinely unavailable (never while
+    /// still loading); Locate… asks `AssetCommandRules` for the strip's single `(kind, id)` selection.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let state = book.assets
+        func hasBroken(requiring repair: AssetRepair? = nil) -> Bool {
+            (state?.items ?? []).contains { !$0.isAvailable && !$0.isPending && repair.map($0.repairs.contains) != false }
         }
-        switch menuItem.action {
-        case #selector(BookWindowController.toggleCopiesImports):
-            menuItem.state = book.assets?.importMode == .link ? .off : .on
-            return book.assets != nil
-        case #selector(BookWindowController.copyChosenIntoBook): return canCopyChosen && editing.copying == nil
-        case #selector(BookWindowController.copyAllIntoBook): return !question(of: nil).keys.isEmpty && editing.copying == nil
-        case #selector(BookWindowController.retrySources):
-            guard let state = book.assets else { return false }
-            return hasBroken(in: state)
-        case #selector(BookWindowController.locateMissingAssets):
-            guard book.acceptsEdits, let state = book.assets else { return false }
-            return hasBroken(in: state, requiring: .locateFolder)
-        case #selector(BookWindowController.locateChosenAsset):
-            let selected = book.assetStrip.selectedKeys
-            guard let state = book.assets, selected.count == 1, let chosen = state[selected[0]].map(Self.subject) else { return false }
-            return AssetCommandRules.allows(.locate, for: [chosen], in: context)
-        default: return nil
+        // It says how things are also where it cannot be changed.
+        if item.action == #selector(toggleCopiesImports) { item.state = state?.importMode == .link ? .off : .on }
+        guard book.acceptsEdits else { return false }
+        switch item.action {
+        case #selector(toggleCopiesImports): return state != nil
+        case #selector(copyChosenIntoBook): return canCopyChosen && editing.copying == nil
+        case #selector(copyAllIntoBook): return !question(of: nil).keys.isEmpty && editing.copying == nil
+        case #selector(retrySources): return hasBroken()
+        case #selector(locateMissingAssets): return hasBroken(requiring: .locateFolder)
+        case #selector(locateChosenAsset): return chosenToLocate != nil
+        default: return true
         }
     }
 }

@@ -66,7 +66,7 @@ extension BookWindowController {
             let isPhoto = box.kind == "photo", held = book.content(of: place.box, on: place.sheet, page: place.page)
             let asset = held.source.flatMap { self.assets?[AssetKey(isPhoto ? .photo : .text, $0.text)] }
             let content = held.source.map { id in asset.map { AssetSubject($0, hasFile: $0.shownPath != nil) } ?? AssetSubject(kind: isPhoto ? .photo : .text, id: id.text) }
-            let menu = BoxMenu(isPhoto: isPhoto, content: content, canCrop: box.canCrop, program: asset.flatMap(program)?.name, context: AssetCommandContext(acceptsEdits: acceptsEdits))
+            let menu = BoxMenu(isPhoto: isPhoto, content: content, canCrop: box.canCrop, program: asset.flatMap(assetOperations.program)?.name, context: AssetCommandContext(acceptsEdits: acceptsEdits))
             let clicked = ClickedBox(place: place, isPhoto: isPhoto, name: held.label ?? box.id, source: held.source, layout: layout, revision: snapshot.revision)
             editorBridge.pageMenu.show(NSMenu(isPhoto ? "Photo" : "Text", menu.entries { [weak self] in self?.perform($0, clicked) }), at: point)
         }

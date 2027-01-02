@@ -240,8 +240,8 @@ final class CommandRulesAppTests: AppTestCase {
         }
         func repairs() -> [String] { (strip.contextMenu()?.items.map(\.title) ?? []).filter { ["Locate…", "Locate Folder…", "Retry"].contains($0) } }
         func menuRepairs() -> [Bool] {
-            [#selector(BookWindowController.retrySources), #selector(BookWindowController.locateMissingAssets), #selector(BookWindowController.locateChosenAsset)]
-                .map { book.validateMenuItem(NSMenuItem(title: "", action: $0, keyEquivalent: "")) }
+            [#selector(AssetOperationsController.retrySources), #selector(AssetOperationsController.locateMissingAssets), #selector(AssetOperationsController.locateChosenAsset)]
+                .map { book.assetOperations.validateMenuItem(NSMenuItem(title: "", action: $0, keyEquivalent: "")) }
         }
         var located: [String] = []
         strip.onCommand = { if $0 == .locate { located += $1.map(\.source) } }

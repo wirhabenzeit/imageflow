@@ -149,7 +149,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
     private func act(_ action: SourceStatus.Action) {
         switch action {
-        case .openSystemSettings: Outside.open(BookWindowController.photosPrivacySettings)
+        case .openSystemSettings: Outside.open(AssetOperationsController.photosPrivacySettings)
         case .allowPhotos:
             Task {
                 state.photosAccess = await PhotosLibraries.shared.requestAccess()

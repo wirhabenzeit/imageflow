@@ -76,13 +76,13 @@ final class InspectorAsset {
     private func act(_ action: AssetInspectorModel.Action, on item: AssetItem) {
         switch action {
         case .quickLook: if !book.assetStrip.quickLook(id: item.source) { QuietChecks.beep() }
-        case .edit: book.editText(item.source)
+        case .edit: book.assetOperations.editText(item.source)
         case .openInProgram:
-            if let text = book.assets?[item.id], let problem = book.openText(text) { book.alertSheet(problem, detail: nil) }
-        case .locate: book.locateAsset(kind: item.kind, id: item.source)
-        case .copy: book.copyIntoBook([item.id.text])
-        case .refresh: book.refreshFromLightroom([item.source])
-        case .showInLibrary: if item.provider == .photos { book.showInPhotos([item.source]) } else { book.showInLightroom(photoIDs: [item.source]) }
+            if let text = book.assets?[item.id], let problem = book.assetOperations.openText(text) { book.alertSheet(problem, detail: nil) }
+        case .locate: book.assetOperations.locateAsset(kind: item.kind, id: item.source)
+        case .copy: book.assetOperations.copyIntoBook([item.id.text])
+        case .refresh: book.assetOperations.refreshFromLightroom([item.source])
+        case .showInLibrary: if item.provider == .photos { book.assetOperations.showInPhotos([item.source]) } else { book.assetOperations.showInLightroom(photoIDs: [item.source]) }
         }
     }
 }

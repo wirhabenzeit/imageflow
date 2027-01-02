@@ -149,7 +149,7 @@ final class SettingsAppTests: AppTestCase {
     func testTheWaysOutLeadToSystemSettings() async throws {
         let made = try make(), user = Answers()
         await user.whileAsked { made.state.onSource?(.openSystemSettings) }
-        XCTAssertEqual(user.handed, [.open(BookWindowController.photosPrivacySettings)])
+        XCTAssertEqual(user.handed, [.open(AssetOperationsController.photosPrivacySettings)])
     }
 }
 #endif

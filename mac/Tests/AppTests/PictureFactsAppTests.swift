@@ -101,7 +101,7 @@ final class PictureFactsAppTests: AppTestCase {
         let outside = folder.appendingPathComponent("outside.jpg")
         try TestPicture.data("#305070", width: 1600, height: 1200).write(to: outside)
         let first = try await open(place.folder)
-        first.book.importFiles(paths: [outside.path], mode: .link)
+        first.book.assetOperations.importFiles(paths: [outside.path], mode: .link)
         await first.book.editing.whenDone()
         try await close(first.document)
         let linked = try XCTUnwrap(manifest(place.folder, "photos.json").first { self.place($0.value) == outside.lastPathComponent }?.key)

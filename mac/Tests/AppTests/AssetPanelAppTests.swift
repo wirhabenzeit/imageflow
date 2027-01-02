@@ -537,7 +537,7 @@ final class AssetPanelAppTests: AppTestCase {
         let folder = try panelBook(), (_, book) = try await open(folder), outside = try originals(), manager = FileManager.default
         let (pier, note) = try await linked(outside, folder, book), picture = try Data(contentsOf: outside.pier)
         // Its editor asks first, for the original is the user's own file.
-        book.editText(note)
+        book.assetOperations.editText(note)
         try await press("Edit Original", book)
         try await wait(for: "the editor") { book.textEditors.windows[note] != nil }
         let editor = try XCTUnwrap(book.textEditors.windows[note])
@@ -599,7 +599,7 @@ final class AssetPanelAppTests: AppTestCase {
         // What an import that was undone long ago has left.
         try Data("a photo of long ago".utf8).write(to: folder.appendingPathComponent(old))
         let (_, book) = try await open(folder), outside = try originals()
-        book.importFiles(paths: [outside.pier.path], mode: .copy)
+        book.assetOperations.importFiles(paths: [outside.pier.path], mode: .copy)
         try await settled(book)
         let pier = try XCTUnwrap(manifest(folder).first { ($0.value as? [String: Any])?["path"].map { "\($0)".hasSuffix("pier.jpg") } == true || ($0.value as? String)?.hasSuffix("pier.jpg") == true }?.key)
         let file = try XCTUnwrap(place(manifest(folder)[pier])), model = try await manage(book), window = try XCTUnwrap(book.assetManager?.window)
@@ -657,7 +657,7 @@ private extension AssetPanelAppTests {
     }
     /// Links them in the book, and says as what.
     func linked(_ files: (pier: URL, note: URL), _ folder: URL, _ book: BookWindowController) async throws -> (pier: String, note: String) {
-        book.importFiles(paths: [files.pier.path, files.note.path], mode: .link)
+        book.assetOperations.importFiles(paths: [files.pier.path, files.note.path], mode: .link)
         try await settled(book)
         XCTAssertEqual(book.editing.refusals.count, 0, book.editing.refusals.words)
         let texts = try XCTUnwrap(project(of: folder)["texts"] as? [String: Any])
