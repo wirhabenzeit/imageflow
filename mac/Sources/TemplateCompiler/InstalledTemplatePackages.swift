@@ -129,6 +129,7 @@ public struct InstalledTemplatePackages: TemplatePackages {
         var (packages, licenses, licenseNames) = (Record(), Record(), Record())
         for folder in folders.sorted(by: utf16Precedes) {
             let info = PackageTypes.description(modules + folder), name = info.string("name") ?? folder, declared = info.string("license") ?? ""
+            try checkout.checkVersion(info.string("version"), of: folder)
             packages[name] = .string(info.string("version") ?? "")
             let texts = ((try? FileManager.default.contentsOfDirectory(atPath: modules + folder)) ?? []).filter { $0.firstMatch(of: #/^(?i)(licen[cs]e|copying|notice)(\.|$)/#) != nil }
                 .sorted(by: utf16Precedes).compactMap { FileManager.default.contents(atPath: modules + folder + "/" + $0) }.map { String(decoding: $0, as: UTF8.self) }

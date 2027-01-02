@@ -9,9 +9,11 @@ struct PackageCheckout: Sendable {
     /// The folder that is to have `node_modules`.
     let folder: URL
     /// The lockfile npm wrote, if it differs from the template's and belongs back in it.
-    private(set) var lockfile: Data?
+    let lockfile: Data?
+    /// npm's lockfile describes the installation even when it has links relative to this folder and cannot go back into the book.
+    private let lockedPackages: Record?
     /// In the app's cache; nil for a folder that somebody chose, which stays as it is.
-    private var place: (request: Request, cache: URL)?
+    private let place: (request: Request, cache: URL)?
 
     /// How many are kept, those used last.
     static let keep = 4
@@ -28,7 +30,7 @@ struct PackageCheckout: Sendable {
             do { try request.prepare(folder) } catch { throw TemplatePackagesFailure.failed("The folder for the template's packages could not be made. " + error.localizedDescription) }
             throw TemplatePackagesFailure.notInstalled(PackageInstallation(folder: folder, command: Self.command(in: folder)))
         }
-        (self.folder, lockfile, place) = (folder, request.newLockfile(in: folder), (request, cache))
+        self.init(folder, request, cache: cache)
     }
 
     /// A folder where the packages of this template were installed, such as a checkout of it, or the template itself.
@@ -42,7 +44,21 @@ struct PackageCheckout: Sendable {
         guard FileManager.default.fileExists(atPath: chosen.appendingPathComponent("node_modules").path, isDirectory: &isFolder), isFolder.boolValue else {
             throw TemplatePackagesFailure.notInstalled(PackageInstallation(folder: chosen, command: Self.command(in: chosen)))
         }
-        (folder, lockfile) = (chosen, request.newLockfile(in: chosen))
+        self.init(chosen, request, cache: nil)
+    }
+
+    private init(_ folder: URL, _ request: Request, cache: URL?) {
+        self.folder = folder
+        place = cache.map { (request, $0) }
+        let written = try? Data(contentsOf: folder.appendingPathComponent("package-lock.json"))
+        lockfile = request.isLinked || written == request.lockfile ? nil : written
+        lockedPackages = (written ?? request.lockfile).flatMap { Record(parsing: $0)?["packages"]?.record }
+    }
+
+    /// Changing branches can update both manifests and leave the old node_modules. Check each input at its own path, including nested versions of the same package.
+    func checkVersion(_ version: String?, of path: String) throws {
+        guard let wanted = lockedPackages?["node_modules/" + path]?.record?.string("version"), wanted != version else { return }
+        throw TemplatePackagesFailure.notInstalled(PackageInstallation(folder: folder, command: Self.command(in: folder)))
     }
 
     /// The bundle is made. Once the template has the lockfile of npm its packages have another key: they are found under that one the next time.
@@ -125,11 +141,6 @@ struct PackageCheckout: Sendable {
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
             if let lockfile, !isLinked { try lockfile.write(to: folder.appendingPathComponent("package-lock.json")) }
             try package.write(to: folder.appendingPathComponent("package.json"), options: .atomic)
-        }
-
-        func newLockfile(in folder: URL) -> Data? {
-            let written = isLinked ? nil : try? Data(contentsOf: folder.appendingPathComponent("package-lock.json"))
-            return written == lockfile ? nil : written
         }
     }
 }

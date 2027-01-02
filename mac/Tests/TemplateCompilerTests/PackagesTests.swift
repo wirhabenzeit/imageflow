@@ -76,6 +76,25 @@ final class PackagesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: locked.folder.appendingPathComponent("package-lock.json")), Data("{}".utf8))
     }
 
+    func testChangingBranchesWithoutInstallingAgainDoesNotSaveOldCodeUnderTheNewLockfile() async throws {
+        let packages = try packages(), checkout = work.appendingPathComponent("checkout")
+        let package = #"{"dependencies":{"one":"^1.0.0"}}"#
+        let lock = #"{"lockfileVersion":3,"packages":{"":{"dependencies":{"one":"^1.0.0"}},"node_modules/one":{"version":"1.3.0"}}}"#
+        try write(["index.tsx": "import 'one';", "package.json": package, "package-lock.json": lock], in: template)
+        try write(["package.json": package], in: checkout)
+        let cached = try await asked { try await packages.build(for: template, installedIn: nil) }
+        for chosen in [checkout, nil] {
+            let folder = chosen ?? cached.folder
+            try install(one, in: folder, lockfile: lock)
+            let again = try await asked { try await packages.build(for: template, installedIn: chosen) }
+            XCTAssertEqual(again.folder, folder)
+            try write(["node_modules/one/package.json": #"{"name":"one","version":"1.3.0","main":"index.js"}"#], in: folder)
+            let build = try await packages.build(for: template, installedIn: chosen)
+            XCTAssertEqual(build.packages, ["one": "1.3.0"])
+            XCTAssertNil(build.lockfile)
+        }
+    }
+
     func testPackagesThatSomebodyAddedInTheFolderAreNotBundled() async throws {
         let packages = try packages()
         try write(["template/index.tsx": "import 'one';", "template/package.json": #"{"dependencies":{"one":"1.2.0"}}"#], in: work)
