@@ -95,6 +95,23 @@ const afterPaint = () => new Promise<void>((resolve) => {
   const observer = new ResizeObserver(() => port2.postMessage(null));
   observer.observe(document.documentElement);
 });
+/**
+ * After what the page shows now has been drawn. Chromium draws in a thread of its own, a heavy sheet long after `afterPaint`, and shows what was there before until then. It takes no
+ * further rendering while one is still being drawn: the second change from now is taken only once the first is shown, and that only after what is there now. So the page changes one
+ * pixel that nobody can see, in a layer of its own, by which nothing else is drawn again. The caller has a limit: a frame that is not shown is not rendered.
+ */
+async function afterDrawing() {
+  const pixel = document.createElement('div');
+  pixel.setAttribute('aria-hidden', 'true');
+  pixel.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;pointer-events:none;will-change:transform';
+  document.documentElement.append(pixel);
+  for (const color of ['rgb(0 0 0 / .004)', 'rgb(255 255 255 / .004)', 'rgb(0 0 0 / .004)']) {
+    await new Promise(requestAnimationFrame);
+    pixel.style.background = color;
+  }
+  await afterPaint();
+  pixel.remove();
+}
 function publish(status: RenderStatus) {
   finishDrawing(status);
   if (window.parent !== window) post(status);
@@ -3007,6 +3024,9 @@ export async function startRender(root: HTMLElement) {
         } else if (data?.type === 'provisional-empty') {
           latestProvisional = typeof data.box === 'string' ? data : undefined;
           paintProvisionalEmpty();
+        } else if (data?.type === 'sheet-drawn') {
+          // The native app shows its editor in place of the preview only then.
+          void afterDrawing().then(() => event.ports[0]?.postMessage('drawn'));
         } else if (data?.type === 'sheet-pictures') {
           // The native app keeps a picture of the sheet that leaves the editor, and asks whether its pictures are in it.
           const { drawing, settle } = drawn.pictures!;
