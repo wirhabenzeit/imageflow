@@ -6,6 +6,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowMacViews
 import ImageFlowUI
+@testable import ImageFlowPanels
 import XCTest
 
 /// Whether something can be done is said alike by the menu bar, the toolbar, the menus of the panels, the keys and VoiceOver, and what is said is what happens (`UndoRouting`, `AssetCommandRules`, `SpreadCommandRules`).
@@ -232,11 +233,16 @@ final class CommandRulesAppTests: AppTestCase {
     func testLocateIsForAPhotoThatCannotBeHadAndNotForOneThatLoads() async throws {
         let (_, book) = try await open(starterBook()), strip = book.assetStrip
         let shown = try XCTUnwrap(book.assets)
+        // As if they had been read from the book.
+        func show(_ assets: AssetState) {
+            book.assetSource.latest = assets
+            strip.model.apply(assets)
+        }
         func become(_ state: PictureReport.State) {
             var photos = shown.photos
             guard let index = photos.firstIndex(where: { $0.source == "hiker" }) else { return XCTFail("No such photo") }
             (photos[index].state, photos[index].repairs) = (state, [.locate, .locateFolder])
-            book.apply(assets: AssetState(photos: photos, texts: shown.texts, files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
+            show(AssetState(photos: photos, texts: shown.texts, files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
         }
         func repairs() -> [String] { (strip.contextMenu()?.items.map(\.title) ?? []).filter { ["Locate…", "Locate Folder…", "Retry"].contains($0) } }
         func menuRepairs() -> [Bool] {
@@ -269,7 +275,7 @@ final class CommandRulesAppTests: AppTestCase {
         guard let index = photos.firstIndex(where: { $0.source == "hiker" }) else { return XCTFail("No such photo") }
         (photos[index].state, photos[index].repairs) = (.unreadable, [.locate, .locateFolder])
         let sameIDText = AssetItem(.text(.init(excerpt: "", words: 0)), source: "hiker", name: "Same ID text", fileName: "hiker.md", provider: .linked, state: .available, repairs: [.locate, .locateFolder])
-        book.apply(assets: AssetState(photos: photos, texts: shown.texts + [sameIDText], files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
+        show(AssetState(photos: photos, texts: shown.texts + [sameIDText], files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
         strip.model.setTab(.photo)
         strip.select(ids: ["hiker"])
         XCTAssertEqual(menuRepairs(), [true, true, true], "Shared ID on another asset kind must not disable Locate… for the selected photo")
@@ -278,7 +284,7 @@ final class CommandRulesAppTests: AppTestCase {
         photos[index].state = .available
         var brokenText = sameIDText
         brokenText.state = .missing
-        book.apply(assets: AssetState(photos: photos, texts: shown.texts + [brokenText], files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
+        show(AssetState(photos: photos, texts: shown.texts + [brokenText], files: shown.files, fileTypes: shown.fileTypes, book: shown.book, importMode: shown.importMode))
         strip.model.setTab(.text)
         strip.select(ids: ["hiker"])
         XCTAssertEqual(menuRepairs(), [true, true, true], "Selecting the broken text with a shared photo ID must enable Locate…")

@@ -95,21 +95,14 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var otherObservations: [ObservationToken] = []
     /// The edits that this window makes to the settings of the whole book.
     private(set) lazy var bookSettings = BookSettingEdits(editing)
-    /// The strip's assets are of a book whose photos, texts and files were others or elsewhere.
-    var assetsOutdated = false
-    /// `StripAssets` is being asked.
-    var isReadingAssets = false
     /// A spread that was moved is selected at its new place.
     var sheetToSelect: String?
     /// The user has selected a sheet since the last edit was begun, and stays there whatever that edit is about.
     var hasSelectedSinceEdit = false
-    /// The number of the last change of the book that was heard of.
-    var lastChange = 0
     /// The book opens on this sheet, if it still has it: nil once it is open.
     private var sheetToRestore: String?
     /// The canvas is to begin at the selected sheet, which may be far down.
     private var beginsAtSelection = false
-    var assetsDue: DispatchWorkItem?
     let canvas = CanvasScrollView(frame: .zero)
     /// The canvas and the asset strip below it: the pane between the sidebar and the Inspector.
     let canvasColumn = NSView()
@@ -127,10 +120,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     let workspace: BookWorkspace
     /// Panel data (sheets, layouts, inspector) owned by this window rather than by portable `BookEditing`.
     let panels: SwiftPanels
+    /// Reads them again when what they show is out of date.
+    private(set) var reader: PanelReader!
     /// Asset strip data owned by this window rather than by portable `BookEditing`.
     let assetSource: StripAssets
     /// The latest asset state, as the strip shows it.
-    private(set) var assets: AssetState?
+    var assets: AssetState? { assetSource.latest }
     var dropSession: DropSession?
     /// What was just dropped and imported, until the strip shows it.
     var importedSources: [String] = [] { didSet { showImported() } }
@@ -203,7 +198,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         self.engine = engine
         self.directory = directory
         workspace = BookWorkspace()
-        panels = SwiftPanels(editing.queue, editing.pictures, editing.declarations, editing.sites, editing.drawings)
+        panels = SwiftPanels(editing.queue, editing.pictures, editing.declarations, editing.sites, editing.drawings, editing.status)
         panels.isReadOnly = editing.session.isReadOnly
         assetSource = StripAssets(editing.queue, editing.pictures)
         chrome = BookChromeState(workspace: workspace)
@@ -225,6 +220,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebar.join(shell.sidebar)
         inspector.join(shell.inspector)
         sidebar.list.onDragging = { [weak self] in self?.isDraggingInList = $0 }
+        reader = PanelReader(workspace, panels, readPanels)
         connectEditing()
         // Also one that AppKit shows by itself, as it does for a window that it opens again with the app.
         visibility = bookWindow.observe(\.isVisible) { [stateChanges] _, _ in MainActor.assumeIsolated { stateChanges.note() } }
@@ -528,15 +524,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         showZoom()
     }
 
-    func apply(assets next: AssetState) {
-        assets = next
-        assetStrip.model.apply(next)
-        assetManager?.refresh()
-        showImported()
-        assetOperations.askForPhotosAccessIfNeeded(next)
-        inspector?.refreshPhotoChoices()
-    }
-
     /// Shows the book. One that cannot be drawn, because its template does not compile, is tried again after each change.
     private func openBook() {
         opening = Task { [weak self, editing, panels] in
@@ -551,7 +538,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                     self.sidebar.model.settings.book = snapshot.bookID ?? snapshot.folder.path
                     self.canvasShows.bookOpened(id: snapshot.bookID, folder: snapshot.folder)
                     if let sheets { self.showSheetWidth(of: sheets.info) }
-                    self.showAssets()
+                    self.assetSource.read()
                     self.opened(sheets, draftKey: PageBook.viewKey(snapshot))
                     return
                 } catch is CancellationError { return } catch {
@@ -618,19 +605,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         return true
     }
 
-    // MARK: - Layout picker
-
-    /// Reads the selected sheet's layout state without disturbing the editor or the command in flight.
-    func refreshLayouts() {
-        if workspace.sheets?.ids.isEmpty == true { return inspector.showNoSheet() }
-        if let sheet = workspace.requestedSheetID { showLayouts(of: sheet) }
-    }
-
-    /// Reads the selected sheet's parameter state.
-    func refreshInspector() {
-        if let sheet = workspace.requestedSheetID { showInspector(of: sheet) }
-    }
-
     // MARK: - Shutdown
 
     /// Why the book could not be drawn the first time.
@@ -673,7 +647,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         jobs.end()
         check.close()
         canvasShows.end()
-        assetsDue?.cancel()
         caption.close()
         editorBridge.closePage()
         tearDown()

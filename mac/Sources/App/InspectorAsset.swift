@@ -13,10 +13,7 @@ final class InspectorAsset {
     private var model: AssetInspectorModel { sections.asset }
     /// The workspace has it.
     private var shown: AssetKey? { book.workspace.selectedAsset }
-    private func show(_ asset: AssetKey?) {
-        book.workspace.select(asset: asset)
-        book.readUnsettledPanels()
-    }
+    private func show(_ asset: AssetKey?) { book.workspace.select(asset: asset) }
     /// An answer that a later question has overtaken is not shown.
     private var asked = 0
 
@@ -46,7 +43,7 @@ final class InspectorAsset {
         show(nil)
         model.show(nil)
     }
-    /// The assets are others, or the book can or cannot be edited now.
+    /// The assets are others, or the book can or cannot be edited now (`InspectorController.followers`).
     func refresh() {
         guard let shown else { return }
         let assets = book.assetSource

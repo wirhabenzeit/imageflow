@@ -15,46 +15,17 @@ extension BookWindowController {
     /// Attaches the window to the book it shows. Other windows of the book are attached beside it (`BookEditing.observe`), and what they do is no choice of this one's user.
     func connectEditing() {
         connectEmptyBook()
-        var book = BookObserver()
-        book.settlePage = { [weak self] in await self?.settlePage() }
-        // Undo is of whatever came last, on any sheet, unless something is open on this one.
-        book.willEdit = { [weak self] operations in
-            guard let self, BookEditing.origin == nil || BookEditing.origin === self.observation else { return }
-            self.hasSelectedSinceEdit = false
-            guard let spread = self.workspace.requestedSheetID else { return }
-            if operations?.contains(where: { $0.isAbout(spread) }) ?? self.editorBridge.pageHasEditor { self.revealSelection() }
-        }
-        book.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
-        book.releaseTexts = { [weak self] in self?.textEditors.release() }
-        book.work = { [weak self] in self?.work ?? WindowWork() }
-        book.hasInput = { [weak self] in self?.hasInput == true }
-        book.onRefusal = { [weak self] message in
-            self?.report(.refusal(message))
-            self?.ports.beep()
-        }
-        book.onNotice = { [weak self] in self?.report($0) }
-        book.askConversion = { [weak self] book in
+        var window = BookParticipant()
+        window.settlePage = { [weak self] in await self?.settlePage() }
+        window.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
+        window.releaseTexts = { [weak self] in self?.textEditors.release() }
+        window.work = { [weak self] in self?.work ?? WindowWork() }
+        window.hasInput = { [weak self] in self?.hasInput == true }
+        window.askConversion = { [weak self] book in
             guard let self, await self.waits(until: { self.bookWindow.isVisible }) else { return nil }
             return await self.conversionQuestion.ask(book, called: (self.document as? BookDocument)?.shownTitle ?? self.bookWindow.title, in: self.bookWindow)
         }
-        book.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
-        book.onMarks = { [weak self] in self?.panels.take($0) }
-        book.onNames = { [weak self] in self?.panels.take($0) }
-        book.onTemplateChanged = { [weak self] in
-            self?.assetSource.templateChanged()
-            self?.panels.templateChanged()
-        }
-        observation = editing.observe(book)
-
-        panels.onDrawing = { [weak self] in self?.show($0) }
-        panels.onNews = { [weak self] news in
-            guard let self, !self.editorBridge.coordinator.isClosing else { return }
-            if news == .template || news == .names { self.refreshSheets() }
-            if news == .template || news == .tiles && self.inspector.needsLayoutsForTiles { self.refreshLayouts() }
-            if news == .template || news == .marks { self.refreshInspector() }
-            if news == .template { self.refreshBookSettings() }
-        }
-        assetSource.onChange = { [weak self] in self?.refreshAssetsSoon() }
+        observation = editing.observe(as: window) { [weak self] in self?.hear($0) }
 
         var sites = SitesObserver()
         sites.ask = { [weak self] sites in
@@ -83,6 +54,37 @@ extension BookWindowController {
             }
         }
     }
+    /// What happens to the book, whoever did it.
+    private func hear(_ event: BookEditing.Event) {
+        switch event {
+        case .willEdit(let operations):
+            // Undo is of whatever came last, on any sheet, unless something is open on this one.
+            guard BookEditing.origin == nil || BookEditing.origin === observation else { return }
+            hasSelectedSinceEdit = false
+            guard let spread = workspace.requestedSheetID else { return }
+            if operations?.contains(where: { $0.isAbout(spread) }) ?? editorBridge.pageHasEditor { revealSelection() }
+        case .changed(let number, let sheets, let concernsSources): sheetsChange(number, sheets, concernsSources: concernsSources)
+        case .drawn(let drawing): show(drawing)
+        case .refused(let message):
+            report(.refusal(message))
+            ports.beep()
+        case .notice(let message): report(message)
+        case .templateChanged:
+            assetSource.outdate()
+            panels.templateChanged()
+        }
+    }
+    /// Where what `reader` has read of the book is shown.
+    var readPanels: PanelReader.Panels {
+        PanelReader.Panels(
+            sheets: { [weak self] in self?.show($0) },
+            layouts: { [weak self] in self?.inspector.applyLayouts($0.state, revision: $0.revision) },
+            inspector: { [weak self] in self?.inspector.applyInspector($0.state, revision: $0.revision.id) },
+            kept: { [weak self] in self?.inspector.kept.show($0, of: $1) },
+            bookSettings: { [weak self] in self?.sidebar.applyBookSettings($0.state, revision: $0.revision.id) },
+            noSheet: { [weak self] in self?.inspector.showNoSheet() },
+            needsTiles: { [weak self] in self?.inspector.needsLayoutsForTiles == true })
+    }
     /// Waits until this is so of the window or of its book (`stateChanges`), or for as long as `limit`. False if the book is closed first.
     func waits(within limit: TimeInterval? = nil, until isSo: () -> Bool) async -> Bool {
         let end = limit.map { ProcessInfo.processInfo.systemUptime + $0 }
@@ -97,7 +99,7 @@ extension BookWindowController {
     func disconnectEditing() {
         for observation in [observation].compactMap({ $0 }) + otherObservations { observation.cancel() }
         otherObservations = []
-        panels.end()
+        reader.end()
         assetSource.end()
         editing.pictures?.setEditing(false, in: self)
     }
@@ -177,29 +179,17 @@ extension BookWindowController {
         previews.bookChanged(number, sheets)
         sync?.lookAtWork()
         guard !editorBridge.coordinator.isClosing else { return }
-        lastChange = number
         // What is said of the selected sheet stays as it is after an edit of another one.
         let scope = workspace.refreshScope(for: sheets, concernsSources: concernsSources)
-        if scope.sheets { refreshSheets() }
-        if scope.layouts { refreshLayouts() }
-        if scope.inspector { refreshInspector() }
-        if scope.bookSettings { refreshBookSettings() }
-        if scope.assets { refreshAssetsSoon() }
+        workspace.outdate(scope.panels)
+        if scope.assets { assetSource.outdate() }
         textEditors.refresh()
     }
 
     /// Shows the sheets of the book as it is now. Their pictures follow with a drawing.
-    func refreshSheets() {
-        let panels = self.panels
-        Task { [weak self] in
-            guard let sheets = try? await panels.sheets() else { return }
-            self?.show(sheets)
-        }
-    }
     private func show(_ sheets: ShownSheets) {
         // Before the window has the book, and after it had a later one.
         guard !editorBridge.coordinator.isClosing, let before = workspace.sheets, sheets.number >= workspace.shownSheets?.number ?? 0 else { return }
-        let page = workspace.requestedPage
         showSheetWidth(of: sheets.info)
         let ids = sheets.state.ids, isOther = ids != before.ids
         if let id = editing.sheetToSelect(from: before.ids, to: ids, number: sheets.number, for: observation), !hasSelectedSinceEdit { sheetToSelect = id }
@@ -211,8 +201,8 @@ extension BookWindowController {
         editorBridge.showPageOutline()
         findPreviews()
         if let drawing = panels.drawing, drawing.number >= sheets.number, !canvas.document.sheets.isEmpty { previews.drawOutdatedSoon() }
-        // A sheet that has a layout for each page now, or one for both, is another place too.
-        if isOther || workspace.requestedPage != page { refreshSheetPanels() }
+        // What a sheet can be made into may depend on where it is.
+        if isOther { workspace.outdate([.layouts, .inspector, .kept]) }
         editorBridge.advance()
         if let id = sheetToSelect, ids.contains(id) {
             sheetToSelect = nil
@@ -223,7 +213,7 @@ extension BookWindowController {
         }
         // With a change that is not heard of yet it is not known whether it concerns them.
         // Nor with one that these sheets lack: they would take what is on show back to an older book, and the ones that have it are on their way.
-        if sheets.number == lastChange { inspector.bookMoved(to: sheets.revision) }
+        if sheets.number == editing.status.number { inspector.bookMoved(to: sheets.revision) }
         showEmptyBook()
     }
     /// A sheet that has no preview yet stands in the canvas with the size of the book's sheets.
@@ -247,8 +237,8 @@ extension BookWindowController {
             if previews.previewTask != nil { previews.changedBeforeShown = true } else if !ids.isEmpty { drawFirstPreviews() }
         } else if drawing.followsEdit { previews.drawOutdatedSoon() } else { previews.drawOutdated() }
         // An edit has had its panels read when it was heard of. With another template or other sites everything is.
-        if !drawing.followsEdit || workspace.refreshScope(for: drawing.redraw, concernsSources: false).inspector { refreshSheetPanels() }
-        if !drawing.followsEdit { refreshBookSettings() }
+        if !drawing.followsEdit || workspace.refreshScope(for: drawing.redraw, concernsSources: false).inspector { workspace.outdate([.layouts, .inspector, .kept]) }
+        if !drawing.followsEdit { workspace.outdate([.bookSettings]) }
         editorBridge.advance()
     }
     /// Which of the sheets on show the newest drawing has, and where. The others keep the preview or the placeholder they have.
@@ -262,10 +252,8 @@ extension BookWindowController {
         workspace.show(sheets)
         sidebar.sync()
         findPreviews()
-        // They are about no sheet, and there may be none.
-        refreshBookSettings()
         // The book may have changed since these were asked for.
-        refreshSheets()
+        workspace.outdate([.sheets, .bookSettings])
     }
     /// The first preview gives the canvas its sheets. A book that has just got a sheet more waits for the drawing with that one.
     func drawFirstPreviews() {
@@ -276,57 +264,6 @@ extension BookWindowController {
         previews.beginPreviewPass(workspace.previewURLs, first: workspace.requestedIndex ?? 0)
     }
 
-    private func refreshAssetsSoon() {
-        // One that waits already takes this in. Put off each time, it would never come while pictures arrive.
-        guard assetsDue == nil else { return }
-        let due = DispatchWorkItem { [weak self] in
-            self?.assetsDue = nil
-            self?.showAssets()
-        }
-        assetsDue = due
-        DispatchQueue.main.asyncAfter(deadline: .now() + assetSource.pause, execute: due)
-    }
-
-    // MARK: The panels
-
-    func showLayouts(of sheet: String) {
-        let panels = self.panels
-        let page = workspace.requestedPage, reading = workspace.read(.layouts, of: sheet, page: page)
-        Task { [weak self] in
-            guard let answer = try? await panels.layouts(of: sheet, page: page), let self, self.workspace.takes(reading) else { return }
-            self.inspector.applyLayouts(answer.state, revision: answer.revision)
-        }
-    }
-    /// With the photo that is selected there, if there is one.
-    func showInspector(of sheet: String) {
-        let panels = self.panels
-        inspector.kept.show(sheet)
-        let photo = inspector.selectedPlace(on: sheet)
-        let page = workspace.requestedPage, reading = workspace.read(.inspector, of: sheet, page: page)
-        Task { [weak self] in
-            guard let answer = try? await panels.inspector(of: sheet, page: page, photo: photo), let self, self.workspace.takes(reading) else { return }
-            self.inspector.applyInspector(answer.state, revision: answer.revision.id)
-        }
-    }
-    /// Reads the settings of the whole book, whatever sheet is selected, and in a book without any.
-    func refreshBookSettings() {
-        guard !editorBridge.coordinator.isClosing else { return }
-        let panels = self.panels, reading = workspace.read(.bookSettings)
-        Task { [weak self] in
-            guard let answer = try? await panels.bookSettings(), let self, self.workspace.takes(reading) else { return }
-            self.sidebar.applyBookSettings(answer.state, revision: answer.revision.id)
-        }
-    }
-    /// The layout picker and the Inspector, which are both about the selected sheet or page.
-    func refreshSheetPanels() {
-        refreshLayouts()
-        refreshInspector()
-    }
-    /// The Inspector is about something else on the same sheet: answers that were on their way are not taken any more, so what they were asked for is read again.
-    func readUnsettledPanels() {
-        if !workspace.isSettled(.layouts) { refreshLayouts() }
-        if !workspace.isSettled(.inspector) { refreshInspector() }
-    }
     /// Has the user choose a file of one of these types for a setting, and puts it into the book. Its ID, or that of the same file if the book has it.
     func chooseFile(of types: [String]) async -> String? {
         guard acceptsEdits else { return nil }
@@ -339,19 +276,6 @@ extension BookWindowController {
         do { return try await editing.importFile(url.path, mode: assets?.importMode ?? .copy) } catch {
             refuse(error.localizedDescription)
             return nil
-        }
-    }
-    func showAssets() {
-        let source = assetSource
-        // One at a time: the later one knows more.
-        guard !isReadingAssets else { return assetsOutdated = true }
-        (isReadingAssets, assetsOutdated) = (true, false)
-        Task { [weak self] in
-            let state = await source.state()
-            guard let self, !self.editorBridge.coordinator.isClosing else { return }
-            self.isReadingAssets = false
-            if let state, state != self.assets { self.apply(assets: state) }
-            if self.assetsOutdated { self.refreshAssetsSoon() }
         }
     }
     // MARK: Edits of the controls

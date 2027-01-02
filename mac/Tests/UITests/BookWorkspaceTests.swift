@@ -183,7 +183,7 @@ final class BookWorkspaceTests: XCTestCase {
 
     func testAnAnswerThatWasOvertakenIsNotShown() {
         let one = workspace("a")
-        XCTAssertTrue(one.isSettled(.inspector))
+        XCTAssertFalse(one.isSettled(.inspector), "nothing was read of the sheet yet")
         let first = one.read(.inspector, of: "a"), second = one.read(.inspector, of: "a"), third = one.read(.inspector, of: "a"), layouts = one.read(.layouts, of: "a")
         XCTAssertTrue(one.takes(first), "a slider that is dragged shows its values")
         XCTAssertFalse(one.isSettled(.inspector))

@@ -108,21 +108,36 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 
 | | |
 | --- | --- |
-| `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](document-core.md#the-edit-queue), tells the pages and the windows what each change of the book changed, and is the document's Undo history. [Several windows](#several-windows-of-one-book) may observe it. |
-| `SwiftPanels` | What the window asks for the panels: the sheets with the facts of the book (`ShownSheets`), layouts and Inspector by spread and page, and the settings of the whole book, which need no sheet (`bookSettings`). `onDrawing` brings the previews (`ShownDrawing`), later and by spread. `onNews` says that a panel must be asked for again although the book did not change. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the previews and the drawings of the layout tiles from `LocalDrawings`. |
+| `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](document-core.md#the-edit-queue), tells the pages and the windows [what happens to the book](#state-events-and-actions), and is the document's Undo history. [Several windows](#several-windows-of-one-book) may observe it. |
+| `SwiftPanels` | What the window asks for the panels: the sheets with the facts of the book (`ShownSheets`), layouts and Inspector by spread and page, and the settings of the whole book, which need no sheet (`bookSettings`). The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the drawings of the layout tiles from `LocalDrawings`. |
+| `PanelReader` | One per window: asks `SwiftPanels` for each panel that is [out of date](#what-is-read-again), and shows the answer if the selection is still the same. |
 | `BookChecks` | One per document: [when the book is checked](#the-automatic-book-check), the check that runs, and what the last one said. |
 | `BookExports` | One per document: the export or proof that runs, from the preparation to the saved PDF, and how far it is. |
 | `BookSettingEdits` | One per window: the edits of the book's parameters and format, one after another, refused if [somebody else](#edits-from-the-native-controls) has changed the same setting. |
-| `StripAssets` | The [asset strip](pictures.md#the-asset-strip), from the book and the pictures. |
+| `StripAssets` | One per window: the assets as they were read last (`latest`), for the [asset strip](pictures.md#the-asset-strip), Manage Assets and the Inspector. |
 | `LocalDrawings` | Has the sheets and layout tiles drawn, and decides which are drawn again: those that draw something else of the book, its pictures, its texts or its template than before. |
 | `SwiftPages` | [Answers the pages](pages-and-editor.md#pages-of-an-open-book) of the book, makes its check and its copy for print. |
 | `BookSites` | Decides [which sites the template reaches](template-code.md#sites-a-template-may-reach), asks the user and keeps the answer. |
 | `TemplatePages` | Reads [what the template declares](template-code.md#the-template-of-an-open-book) in a hidden page, for the rules, and says what is wrong with it. |
 
-An edit does not take the live sheet out of the editor and open it again. The page changes in place, the
-sidebar is made again at once, the layout picker and the Inspector are made again only when the edit touches the selected sheet or the whole book, the Book settings only when it touches the whole book (`BookWorkspace.refreshScope`), and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
-The asset strip is made again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
-not after a parameter that names no source, nor after a crop.
+An edit does not take the live sheet out of the editor and open it again. The page changes in place, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s.
+
+#### State, events and actions
+
+What an open book tells its windows comes in three kinds (`Sources/OpenBook/BookEvents.swift`), and a new message belongs to one of them:
+
+- **State** lasts, and only the newest counts: it is observable, and has a value for a window that comes later. `BookEditing.status` has the number of the book's last change, the Undo history and what the template calls the sheets. SwiftUI reads it; AppKit follows it with a `Follower`.
+- **Events** (`BookEditing.Event`) happen once and are told in order, to every observer there is at that moment: an edit is about to be made, the book changed, it is drawn, an edit was refused, a notice, another template. A refusal or a notice [may be for one window only](#several-windows-of-one-book). Nobody hears those of before.
+- **Actions** are asked of a window and answered (`BookParticipant`): enter what is open in the page or in a text, say what the user is at, ask before a book is converted. An edit waits for the answer.
+
+What a page says of itself, as its marks, stays between the live page and the window's panels (`EditorBridge.makeLivePage`).
+
+#### What is read again
+
+`BookWorkspace.outdated` is the set of panels that no longer show what is. Each cause adds its own there: another sheet or page (the workspace itself, with `selecting`), a change of the book (`BookWorkspace.refreshScope`), news of the template or the page (`PanelReader`). `PanelReader` follows the set and reads each panel once,
+however many causes came together, and nobody calls for it. After an edit the list of sheets is read in every window; the layout picker and the Inspector only where the edit touches the selected sheet or the whole book; the Book settings only when it touches the whole book.
+
+The assets are read again 0.3 s after something of them changed (`StripAssets.outdate`; 1 s while previews arrive), one reading at a time: after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`), not after a parameter that names no source, nor after a crop; and after news of the pictures.
 
 - **Before ⌘S, closing, quitting, an export and a check that the user asks for** the window takes what is being typed (`settle()`): it ends the typing in a native field, enters at once what a control
   still holds back (a colour waits for a pause; `InspectorController.enterPending()`), waits for the answers to the edits of its own controls,
@@ -209,7 +224,7 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 ### The bars of the window
 
 The toolbar, the status bar and the panels show what `BookChromeState` and their own models have. Nobody asks for them to be drawn again. The owners of the state are observable (`BookChecks`, `BookExports`, `BookJobs`, `DocumentPictures`, `LivePage`, `PreviewPipeline`, `DocumentSync`, `BookWorkspace`), and `BookWindowController.followState` has one `Follower` for each part, which works
-it out again when something it read has changed. A new part of a bar gets a follower of its own or reads in SwiftUI. What AppKit does not make observable is told where it happens: the zoom (`showZoom`), Undo and Redo (`historyChanged`), a question on the window, a presentation, and the sheets on the canvas (`Follower.again`). A follower only shows: work that has to be done when something begins or ends, such as holding back a synced version, is called there (`BookExports.willBegin`, `onChange`).
+it out again when something it read has changed. A new part of a bar gets a follower of its own or reads in SwiftUI. What AppKit does not make observable is told where it happens: the zoom (`showZoom`), Undo and Redo of a text that is being typed (`historyChanged`), a question on the window, a presentation, and the sheets on the canvas (`Follower.again`). A follower only shows: work that has to be done when something begins or ends, such as holding back a synced version, is called there (`BookExports.willBegin`, `onChange`).
 
 A command has one selector and one owner. The menu bar finds the owner through `BookWindowController.supplementalTarget`, the toolbar names it, and its `validateMenuItem` says whether it is offered. Undo and Redo go by `UndoRouting`.
 
@@ -224,7 +239,7 @@ bring the list up to date. The same rules enable the menu items and the buttons.
 
 A document can have more than one window (`BookDocument.makeWindow`; no command opens a second one yet). All of them edit by its one `BookEditing`, and each has a `BookWorkspace`, panels and a live page of its own.
 
-- **Observers.** Whoever shows the book observes `BookEditing` (`BookObserver`), and its drawings, pictures and sites, for as long as it keeps the `ObservationToken` (`Sources/OpenBook/Observers.swift`). A window that closes cancels
+- **Observers.** Whoever shows the book observes `BookEditing` (`observe(as:_:)`: the events, and as whom it is asked), and its drawings, pictures and sites, for as long as it keeps the `ObservationToken` (`Sources/OpenBook/Observers.swift`). A window that closes cancels
   its own; `BookEditing.end` is only for the end of the document. macOS restores the first window alone.
 - **The jobs are the book's.** One Book check and one report for all windows, and one export at a time. A window asks for them, and is told how they ended, by its `BookJobs`, which has the save panels, questions and alerts. Every window shows how far they are and can cancel the export; the Dock has each job once, from the document (`BookDocument.showInDock`). What is
   selected, and which problems a panel lists and where it is in them, is each window's own.
@@ -235,7 +250,7 @@ A document can have more than one window (`BookDocument.makeWindow`; no command 
 ### The layout picker and the Inspector
 
 Both are worked out in the app (`Sources/Panels/SwiftPanels.swift`, owned by the window alongside `BookWorkspace`) from the newest book and the declarations of its template, with `LiveBook.layoutPicker` and
-`LiveBook.inspector` of [the document core](document-core.md#the-document-core). They are made again when an edit touches the selected sheet or the whole book, and when another sheet, page or photo is selected.
+`LiveBook.inspector` of [the document core](document-core.md#the-document-core). They are [read again](#what-is-read-again) when an edit touches the selected sheet or the whole book, and when another sheet, page or photo is selected.
 An answer is shown only if the selection is still the one it was asked for (`BookWorkspace.selectionGeneration`: going to another sheet and back is another selection) and no later one was shown before it. A slider that is dragged shows the
 answers in between. A layout is chosen only while the picker shows the sheet and the page that are selected. The settings of the whole book, in the sidebar, are read apart from both (`LiveBook.bookSettings`), also in a book without any sheet.
 `InspectorForm` is what the views draw; the settings are held by `SettingsModel` and drawn by `SettingsView` (`Sources/UI/SettingModel.swift`, `SettingViews.swift`).
@@ -258,7 +273,7 @@ closed the bar also has the settings of the box and Caption….
 
 ### The automatic Book check
 
-It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page of every window, as the book is about to be another one (`BookObserver.work`). It is of the book as it is, and leaves all that is being typed alone: it takes no field the keys away, enters nothing and saves no text. What is entered afterwards makes the next one due. `CheckOrder` (tested without the app) decides when a check begins, which one a change
+It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page of every window, as the book is about to be another one (`BookParticipant.work`). It is of the book as it is, and leaves all that is being typed alone: it takes no field the keys away, enters nothing and saves no text. What is entered afterwards makes the next one due. `CheckOrder` (tested without the app) decides when a check begins, which one a change
 makes useless and which need not run; `BookChecks` carries that out, once for all windows of the book. `SwiftPages.check()` reads the book, its sheets, pictures and linked files, the template and its types, and reads all of it again if something of it became another meanwhile, so that a report is of one state; it runs a check in a hidden page and is cancelled like
 an export, which closes the page.
 

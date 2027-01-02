@@ -128,13 +128,13 @@ final class ImportAssetsAppTests: AppTestCase {
 
         let moved = self.folder.appendingPathComponent("moved/deep")
         try manager.createDirectory(at: moved, withIntermediateDirectories: true)
-        // A file that is moved on its disk is followed, and nothing is said.
-        let start = try lists(folder), near = self.folder.appendingPathComponent("moved/near.jpg")
+        // A file that is moved on its disk is followed, and nothing is said. Only another name would be one for the book too.
+        let start = try lists(folder), near = self.folder.appendingPathComponent("moved/far.jpg")
         try manager.moveItem(at: files.far, to: near)
-        try await wait(for: "the moved photo") { book.showAssets(); return self.source(book, far)?.path == near.path && self.source(book, far)?.state == .available }
+        try await wait(for: "the moved photo") { self.source(book, far)?.path == near.path && self.source(book, far)?.state == .available }
         XCTAssertEqual(try lists(folder), start, "Where it is is no matter of the book")
         try manager.moveItem(at: near, to: files.far)
-        try await wait(for: "the photo in its old place") { book.showAssets(); return self.source(book, far)?.path == files.far.path }
+        try await wait(for: "the photo in its old place") { self.source(book, far)?.path == files.far.path }
 
         // As on another disk: the files there are other ones.
         for file in [files.far, files.farther, files.day, files.other] {
@@ -234,7 +234,6 @@ final class ImportAssetsAppTests: AppTestCase {
             try await step(book) { isUndo ? $0.undo() : $0.redo() }
             XCTAssertEqual(Set(try manifest(folder, "photos.json").keys).subtracting(before).count, count)
             try await wait(for: "the strip with \(count) of them") {
-                book.showAssets()
                 return book.assets?.photos.filter { all.contains($0.source) }.count == count
             }
         }
@@ -431,7 +430,6 @@ private extension ImportAssetsAppTests {
     func provider(_ book: BookWindowController, _ id: String) -> SourceProvider? { source(book, id)?.provider }
     func states(_ book: BookWindowController, _ ids: some Collection<String>, _ wanted: PictureReport.State, line: UInt = #line) async throws {
         try await wait(for: ids.joined(separator: ", ") + " " + wanted.rawValue, line: line) {
-            book.showAssets()
             return ids.allSatisfy { self.source(book, $0)?.state == wanted }
         }
     }
@@ -440,7 +438,6 @@ private extension ImportAssetsAppTests {
     func there(_ book: BookWindowController, _ folder: URL, _ count: Int, besides before: Set<String>, line: UInt = #line) async throws -> Set<String> {
         var ids: Set<String> = []
         try await wait(for: "\(count) pictures in the strip", line: line) {
-            book.showAssets()
             ids = Set(try self.manifest(folder, "photos.json").keys).subtracting(before)
             return ids.count == count && ids.allSatisfy { self.source(book, $0)?.state == .available && self.source(book, $0)?.thumbnailPath != nil }
         }

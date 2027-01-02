@@ -234,6 +234,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
     var onDrag: (() -> Void)?
     /// Keeps the items of the toolbar as `BookChromeState` has them.
     private var items: Follower?
+    /// What Undo and Redo would do is shown.
+    private var history: Follower?
     /// Tracks window size so split-view resizes caused by narrowing/widening the window do not
     /// overwrite the pane widths that the user chose.
     private var lastWindowSize: NSSize = .zero
@@ -360,11 +362,14 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
         // A button that is moved is a new one, which has no tooltip yet.
         placeSidebarButton()
         items = Follower { [weak self] in self?.showItems() }
-        historyChanged()
+        history = Follower { [weak self] in self?.refreshHistory() }
     }
 
     /// The window goes.
-    func end() { items?.end() }
+    func end() {
+        items?.end()
+        history?.end()
+    }
 
     // MARK: - Resize handling
 
@@ -564,19 +569,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
 
     // MARK: - State
 
-    /// `refreshHistory` is on its way.
-    private var historyDue = false
-
-    /// Undo or Redo may be about something else, or have another step. They are read once, after everything that changes with it: typing tells of itself several times a letter.
-    @objc func historyChanged() {
-        guard !historyDue else { return }
-        historyDue = true
-        DispatchQueue.main.async { [weak self, weak book] in
-            guard let self, book != nil else { return }
-            self.historyDue = false
-            self.refreshHistory()
-        }
-    }
+    /// Undo or Redo may be about something else than before, a text or another window, which only AppKit tells (`UndoRouting.changes`). What they are of the book is followed.
+    @objc func historyChanged() { history?.again() }
     /// As the Edit menu has them.
     private func refreshHistory() {
         let chrome = book.chrome, target = UndoRouting.resolve(in: book.bookWindow)

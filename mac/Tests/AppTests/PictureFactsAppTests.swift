@@ -57,7 +57,6 @@ final class PictureFactsAppTests: AppTestCase {
 
         // The strip and the Inspector have it too.
         try await wait(for: "every picture in the strip") {
-            book.showAssets()
             return book.assets?.photos.allSatisfy { $0.state == .available && $0.thumbnailPath != nil } == true
         }
         let shown = try XCTUnwrap(photo("lr2", book)), other = try XCTUnwrap(photo("inPhotos", book))
@@ -190,7 +189,6 @@ final class PictureFactsAppTests: AppTestCase {
         photos.replaceAssets([next])
         photos.emitChange([next.local])
         try await wait(for: "the caption in the strip") {
-            book.showAssets()
             return self.photo("inPhotos", book)?.photo?.caption == "After the storm"
         }
         try await wait(for: "the caption in the book") { (self.facts(place.folder)["inPhotos"]?["provided"] as? [String: Any])?["caption"] as? String == "After the storm" }
@@ -261,7 +259,6 @@ private extension PictureFactsAppTests {
     func photo(_ id: String, _ book: BookWindowController) -> AssetItem? { book.assets?[AssetKey(.photo, id)] }
     func state(_ id: String, _ wanted: PictureReport.State, _ book: BookWindowController, line: UInt = #line) async throws {
         try await wait(for: id + " " + wanted.rawValue, line: line) {
-            book.showAssets()
             return self.photo(id, book)?.state == wanted
         }
     }

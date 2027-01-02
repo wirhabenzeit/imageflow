@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowMacViews
 import ImageFlowUI
 import SwiftUI
@@ -39,8 +40,20 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         if let window, !window.isVisible { stepAside(window) }
         super.showWindow(sender)
         window?.makeKeyAndOrderFront(sender)
-        refresh()
+        follow()
     }
+    /// The assets of the book and what is done with them, for as long as the window is there.
+    private var followers: [Follower] = []
+    private func follow() {
+        end()
+        followers = [Follower(of: { [weak book] in book?.assets }) { [weak self] in if let assets = $0 { self?.show(assets) } },
+                     Follower(of: { [weak book] in (book?.acceptsEdits == true, book?.copying?.text, book?.editing.copying) }) { [weak self] in self?.show($0, progress: $1, isCopying: $2 != nil) }]
+    }
+    private func end() {
+        for follower in followers { follower.end() }
+        followers = []
+    }
+    func windowWillClose(_ notification: Notification) { end() }
     /// That of another book opens beside it, not exactly on it: all of them have one saved frame.
     private func stepAside(_ window: NSWindow) {
         let others = NSApp.windows.filter { $0 !== window && $0 is ListWindow && $0.isVisible }
@@ -55,17 +68,14 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         lookForUnused()
     }
 
-    /// The book, its assets or what is done with them changed.
-    func refresh() {
-        guard let window, window.isVisible, let assets = book.assets else { return }
-        window.subtitle = book.bookWindow.title
+    private func show(_ assets: AssetState) {
+        window?.subtitle = book.bookWindow.title
         model.show(assets.items)
-        model.isEnabled = book.acceptsEdits && book.editing.copying == nil
         lookForUnused()
     }
-    func show(progress: String?) {
+    private func show(_ acceptsEdits: Bool, progress: String?, isCopying: Bool) {
         if model.progress != progress { model.progress = progress }
-        let isEnabled = book.acceptsEdits && progress == nil
+        let isEnabled = acceptsEdits && progress == nil && !isCopying
         if model.isEnabled != isEnabled { model.isEnabled = isEnabled }
     }
     /// What came of a command, which the status bar of the book's window says too.

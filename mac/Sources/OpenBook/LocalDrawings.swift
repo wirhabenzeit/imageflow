@@ -7,10 +7,9 @@ import ImageFlowBookCheck
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
-/// What a window is told of the drawings of its book (`LocalDrawings.observe`).
+/// What a window is told of the drawings of its book (`LocalDrawings.observe`), besides that there is another one (`BookEditing.Event.drawn`).
 @MainActor
 public struct DrawingObserver {
-    public var onDrawing: ((ShownDrawing) -> Void)?
     /// The tiles of the layout picker can be drawn from the book as it is.
     public var onTiles: (() -> Void)?
     /// Why the book is not drawn as it is, for the user.
@@ -34,7 +33,7 @@ public final class LocalDrawings {
     }
     /// The newest drawing.
     public private(set) var drawing: ShownDrawing?
-    /// The book is drawn, for the first time or again, before the windows are told (`BookEditing`).
+    /// The book is drawn, for the first time or again, for `BookEditing`, which tells the live pages and the windows.
     var onDrawn: ((ShownDrawing) -> Void)?
     /// Returns when the page has been told of this book. A whole book that came before the change itself would load the page again, and take the open crop and
     /// the edits that wait in the page with it.
@@ -184,10 +183,7 @@ public final class LocalDrawings {
         guard isOpen else { return }
         take(next, isEdit: next.number > before.number && shown.isEmpty, redraw: redraw)
         if isOther || refused != nil { lookAtTemplate() }
-        if let drawing {
-            onDrawn?(drawing)
-            observers.each { $0.onDrawing?(drawing) }
-        }
+        if let drawing { onDrawn?(drawing) }
         changes.note()
     }
     private func take(_ book: PageBook, isEdit: Bool = false, redraw: Set<String>? = nil) {

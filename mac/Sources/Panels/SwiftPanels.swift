@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowAppSupport
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowOpenBook
 import ImageFlowPageChannel
@@ -10,15 +11,14 @@ import ImageFlowUI
 
 /// The panels of a book that the app edits itself, from the book and the declarations of its template: they show an edit as soon as the book has it. What a
 /// template calls its sheets comes from the page a moment later. The pictures of the sheets and of the layout picker's tiles are drawn by hidden
-/// pages, whose addresses `LocalDrawings` has: `onDrawing` tells of it once the book is drawn. The asset strip reads the book itself (`StripAssets`).
+/// pages, whose addresses `LocalDrawings` has. The asset strip reads the book itself (`StripAssets`).
 ///
-/// The window asks for what a panel shows with every edit. An answer is nil when the book has no such sheet.
+/// `PanelReader` asks for what a panel shows, and when. An answer is nil when the book has no such sheet.
 @MainActor
 public final class SwiftPanels {
-    public var onDrawing: ((ShownDrawing) -> Void)?
     /// The newest there is.
     public var drawing: ShownDrawing? { drawings.drawing }
-    public var onNews: ((PanelNews) -> Void)?
+    var onNews: ((PanelNews) -> Void)?
 
     private let queue: EditQueue
     private let pictures: DocumentPictures?
@@ -40,19 +40,19 @@ public final class SwiftPanels {
     /// The book is open for reading only.
     public var isReadOnly = false
 
-    public init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ sites: BookSites, _ drawings: LocalDrawings) {
+    public init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ sites: BookSites, _ drawings: LocalDrawings, _ status: BookStatus) {
         (self.queue, self.pictures, self.declarations, self.sites, self.drawings) = (queue, pictures, declarations, sites, drawings)
         var observer = DrawingObserver()
         observer.onTiles = { [weak self] in self?.onNews?(.tiles) }
-        observer.onDrawing = { [weak self] in self?.onDrawing?($0) }
         observation = drawings.observe(observer)
+        naming = Follower(of: { status.sheetNames }) { [weak self] in if let names = $0 { self?.take(names) } }
     }
 
-    private var observation: ObservationToken?
-    /// The window goes: it is told of no more drawings.
-    public func end() {
+    private var observation: ObservationToken?, naming: Follower?
+    func end() {
         observation?.cancel()
-        (onDrawing, onNews) = (nil, nil)
+        naming?.end()
+        onNews = nil
     }
 
     private var template: String { declarations.bundle?.lastPathComponent ?? "" }
@@ -61,7 +61,7 @@ public final class SwiftPanels {
     /// What the live page has marked, now that it shows a sheet as it is.
     public func take(_ marks: PageMarks) { if self.marks.take(marks, template: template) { onNews?(.marks) } }
     /// What the live page calls the sheets of a book. It may be behind the book on show, or ahead of it.
-    public func take(_ names: PageNames) { if self.names.take(names.names, revision: names.revision) { onNews?(.names) } }
+    private func take(_ names: PageNames) { if self.names.take(names.names, revision: names.revision) { onNews?(.names) } }
 
     // MARK: The sheets
 
@@ -178,6 +178,9 @@ public final class SwiftPanels {
         guard sections.contains(where: { $0.items.fields.contains(where: \.parameter.namesFile) }) else { return [] }
         return book.sources().files.map { InspectorForm.File(id: $0.id, name: $0.fileName, path: $0.path ?? $0.fileName) }
     }
+
+    /// What layout changes have set aside on a sheet.
+    public func kept(of sheet: String) async throws -> PanelAnswer<KeptContent>? { try await queue.keptContent(of: sheet).map { PanelAnswer(state: $0.content, revision: $0.revision) } }
 
     // MARK: The settings of the book
 

@@ -131,7 +131,7 @@ manifest counts as a name, so a field of a later version keeps its file. Manage 
 - how each picture is (`OpenBookPictures.details()`): state, thumbnail, size, date, rating and the rest of its fact;
 - what the texts hold (`TextExcerpt`): from the book as it is edited, and of a linked one from its file, or from `mirror/` while that is away.
 
-`AssetState+Book` makes the strip's state of it. A photo that is not as it should be says so on its tile (`AssetItem.stateLabel`): Loading, Missing, Offline, No access, On another Mac, Not approved, Unavailable; the tooltip has the
+`AssetState+Book` makes the strip's state of it, which is there as `StripAssets.latest`: the strip, Manage Assets and the Inspector follow it ([when it is read again](documents-and-window.md#what-is-read-again)). A photo that is not as it should be says so on its tile (`AssetItem.stateLabel`): Loading, Missing, Offline, No access, On another Mac, Not approved, Unavailable; the tooltip has the
 whole reason. Its thumbnail stays if there is one. Missing thumbnails are made in the background and come in groups. Retry in a tile's menu looks at the files and asks the libraries again; a photo of Lightroom that is offline also offers to open
 Lightroom Classic, and a file Locate… and Locate Folder….
 

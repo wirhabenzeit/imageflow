@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowPanels
 import ImageFlowUI
 
 /// The two sections of the Inspector with what layout changes set aside on the sheet it shows. The list comes from the
@@ -13,8 +14,6 @@ final class InspectorKept {
     let aside: KeptContents, replaced: KeptContents
     /// What the sections show, of which sheet and which book.
     private(set) var shown: (sheet: String, content: KeptContent, revision: BookRevision)?
-    /// Counts the questions: an answer that a later one has overtaken is not shown.
-    private var asked = 0
 
     init(_ book: BookWindowController, _ sections: InspectorSections) {
         self.book = book
@@ -27,19 +26,11 @@ final class InspectorKept {
     }
     func items(in view: KeptContents) -> [KeptContent.Item] { shown?.content.items.filter { ($0.displaced != nil) == (view === replaced) } ?? [] }
 
-    func show(_ sheet: String) {
-        let editing = book.editing
-        asked += 1
-        let number = asked
-        Task { [weak self] in
-            let answer = try? await editing.queue.keptContent(of: sheet)
-            guard let self, number == self.asked else { return }
-            self.shown = answer.map { (sheet, $0.content, $0.revision) }
-            self.refresh()
-        }
+    func show(_ answer: PanelAnswer<KeptContent>, of sheet: String) {
+        shown = (sheet, answer.state, answer.revision)
+        refresh()
     }
     func clear() {
-        asked += 1
         shown = nil
         refresh()
     }
@@ -102,7 +93,8 @@ final class InspectorKept {
             await editing.edit([operation], label: label, basedOn: shown.revision, ifStale: rule)
             isBusy = false
             // The book has it, or the list was out of date.
-            if self.shown?.sheet == shown.sheet { show(shown.sheet) } else { refresh() }
+            refresh()
+            book.workspace.outdate([.kept])
         }
     }
 }

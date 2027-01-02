@@ -290,7 +290,7 @@ final class AssetPanelAppTests: AppTestCase {
     /// Tooltips and what VoiceOver reads.
     func testNoDescriptionNamesAPlaceOfTheApp() async throws {
         let (_, book) = try await open(panelBook())
-        try await wait(for: "the pictures of the photos") { book.showAssets(); return book.assets?.photos.allSatisfy { $0.thumbnailPath != nil } == true }
+        try await wait(for: "the pictures of the photos") { book.assets?.photos.allSatisfy { $0.thumbnailPath != nil } == true }
         for tab in [AssetKind.photo, .text, .file] {
             book.assetStrip.model.setTab(tab)
             var said: [String] = []
@@ -329,7 +329,6 @@ final class AssetPanelAppTests: AppTestCase {
         try await stand.connect()
         func states(_ wanted: [SourceProvider: PictureReport.State]) async throws {
             try await wait(for: "\(wanted)", within: 60) {
-                book.showAssets()
                 return wanted.allSatisfy { provider, state in
                     let some = book.assets?.photos.filter { $0.provider == provider } ?? []
                     return some.count == 2 && some.allSatisfy { ($0.state ?? .available) == state && $0.thumbnailPath != nil }
@@ -456,7 +455,7 @@ final class AssetPanelAppTests: AppTestCase {
         XCTAssertEqual((try manifest(folder)["shore"] as? [String: Any])?["title"] as? String, "The breakwater")
         XCTAssertEqual(asset.fields.first { $0.key == "title" }?.text, "The breakwater")
         XCTAssertEqual(book.editing.undoLabel, "Title updated")
-        try await wait(for: "the title in the panel") { book.showAssets(); return self.title("segla", book) == "The pier" }
+        try await wait(for: "the title in the panel") { self.title("segla", book) == "The pier" }
         // Two of them have no fields in common.
         book.assetStrip.select(ids: ["shore", "segla"], chooses: true)
         try await wait(for: "the Inspector of the sheet") { asset.item == nil }
@@ -556,7 +555,7 @@ final class AssetPanelAppTests: AppTestCase {
         // An original that is away is said before anything is asked, with the others to go on with.
         let away = try trash().appendingPathComponent("pier.jpg")
         try manager.moveItem(at: outside.pier, to: away)
-        try await wait(for: "the photo is missing") { book.showAssets(); return item(AssetKey(.photo, pier))?.state == .missing }
+        try await wait(for: "the photo is missing") { item(AssetKey(.photo, pier))?.state == .missing }
         try copy()
         try await wait(for: "what cannot be read") { window.attachedSheet?.sheetState(UnreachableCopiesState.self) != nil }
         let unreachable = try XCTUnwrap(window.attachedSheet?.sheetState(UnreachableCopiesState.self)), texts = unreachable.texts
@@ -568,13 +567,13 @@ final class AssetPanelAppTests: AppTestCase {
         XCTAssertEqual([item(AssetKey(.photo, pier))?.provider, item(AssetKey(.text, note))?.provider], [.linked, .linked])
 
         try manager.moveItem(at: away, to: outside.pier)
-        try await wait(for: "the photo is back") { book.showAssets(); return item(AssetKey(.photo, pier))?.state == .available }
+        try await wait(for: "the photo is back") { item(AssetKey(.photo, pier))?.state == .available }
         try copy()
         try await wait(for: "the question") { self.labels(window.attachedSheet).contains { $0.contains("into the book?") } }
         // What is typed last is in the copy and in the original, and the editor goes on with the copy.
         type("Typed late.")
         try await press("Copy into Book", book, on: window)
-        try await wait(for: "copies of all", within: 60) { book.showAssets(); return !model.items.isEmpty && model.items.allSatisfy { $0.provider == .package } }
+        try await wait(for: "copies of all", within: 60) { !model.items.isEmpty && model.items.allSatisfy { $0.provider == .package } }
         try await settled(book)
         let copied = try XCTUnwrap(place(manifest(folder)[pier]))
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(copied)), picture)
@@ -602,7 +601,7 @@ final class AssetPanelAppTests: AppTestCase {
         try await settled(book)
         let pier = try XCTUnwrap(manifest(folder).first { ($0.value as? [String: Any])?["path"].map { "\($0)".hasSuffix("pier.jpg") } == true || ($0.value as? String)?.hasSuffix("pier.jpg") == true }?.key)
         let file = try XCTUnwrap(place(manifest(folder)[pier])), model = try await manage(book), window = try XCTUnwrap(book.assetManager?.window)
-        try await wait(for: "the photo in the list") { book.showAssets(); return model.items.contains { $0.id == AssetKey(.photo, pier) } }
+        try await wait(for: "the photo in the list") { model.items.contains { $0.id == AssetKey(.photo, pier) } }
         model.selection = [AssetKey(.photo, pier)]
         model.run(try XCTUnwrap(model.menu(for: model.selection).joined().first { $0.title == "Remove from Book" }))
         try await wait(for: "no such photo") { try self.manifest(folder)[pier] == nil }
@@ -717,7 +716,6 @@ private extension AssetPanelAppTests {
     }
     func listed(_ id: String, _ kind: AssetKind, _ book: BookWindowController, line: UInt = #line) async throws {
         try await wait(for: id + " in the panel", line: line) {
-            book.showAssets()
             return book.assetStrip.model.state[AssetKey(kind, id)] != nil
         }
     }

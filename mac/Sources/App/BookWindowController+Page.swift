@@ -103,7 +103,6 @@ extension BookWindowController {
     func thumbnailPath(forPhoto id: String) -> String? { assets?[AssetKey(.photo, id)]?.thumbnailPath }
 
     func editorCoordinatorDidChange() {
-        historyChanged()
         stateChanges.note()
         previewsMayGoOn()
     }
@@ -117,23 +116,14 @@ extension BookWindowController {
         }
         selectionMoved()
         sidebar.sync()
-        if changed { refreshSheetPanels() }
     }
-    func editorSideDidChange() { refreshSheetPanels() }
-    func editorDidBecomeLive() { refreshSheetPanels() }
-    func editorWorkStateDidChange() {
-        sync?.lookAtWork()
-        historyChanged()
-    }
+    func editorWorkStateDidChange() { sync?.lookAtWork() }
     func editorEditBarDidChange(_ state: EditBarState) {
         previewsMayGoOn()
         inspector?.updateEditBarState(state)
     }
     /// The selection went back to the live sheet, which the editor could not leave.
-    func editorSyncSidebar() {
-        sidebar.sync()
-        refreshSheetPanels()
-    }
+    func editorSyncSidebar() { sidebar.sync() }
     func editorRevealSelection(animated: Bool) { _ = revealSelection(animated: animated) }
     func reportStatus(_ message: String) { report(message) }
     func showNotice(_ text: String, isError: Bool) { show(notice: text, isError: isError) }
@@ -195,7 +185,7 @@ extension BookWindowController {
 
 /// What the jobs of the book ask of its window.
 extension BookWindowController {
-    /// What the user is in the middle of here (`BookObserver.work`). All of it is observable.
+    /// What the user is in the middle of here (`BookParticipant.work`). All of it is observable.
     var work: WindowWork {
         guard !editorBridge.coordinator.isClosing else { return WindowWork() }
         return WindowWork(isEditing: editorBridge.isEditingInPage, isDrawing: !isBookOpen || isDrawing)

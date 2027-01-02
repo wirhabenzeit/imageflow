@@ -35,11 +35,11 @@ extension BookEditing {
         guard var book = try await session.bookToConvert() else { return true }
         guard isAsked || !book.isDeclined else { throw BookError.conversionDeclined }
         book.isConvertedElsewhere = forSync
-        guard let answer = await observers.first(of: Self.origin, { await $0.askConversion?(book) }) else { return false }
+        guard let answer = await observers.first(of: Self.origin, { await $0.participant.askConversion?(book) }) else { return false }
         // An answer once more that it is not to be edited, which the window shows.
         if answer == .decline, book.isDeclined { return false }
         let copy = try await session.convert(answer)
-        if let copy { observers.each { $0.onNotice?("Kept “\(copy.lastPathComponent)” as it was, and converted the book.") } }
+        if let copy { tell(.notice("Kept “\(copy.lastPathComponent)” as it was, and converted the book.")) }
         guard answer != .decline else {
             // What the menu item was chosen for is done. An edit is refused.
             if isAsked { return false }

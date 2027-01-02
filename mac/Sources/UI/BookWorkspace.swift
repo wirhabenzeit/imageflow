@@ -25,16 +25,23 @@ public struct WorkspaceRefreshScope: Equatable, Sendable {
     public init(sheets: Bool, layouts: Bool, inspector: Bool, bookSettings: Bool, assets: Bool) {
         (self.sheets, self.layouts, self.inspector, self.bookSettings, self.assets) = (sheets, layouts, inspector, bookSettings, assets)
     }
+    /// All but the assets, which are not read for a window's selection.
+    public var panels: Set<WorkspacePanel> {
+        Set([(sheets, [.sheets]), (layouts, [.layouts]), (inspector, [.inspector, .kept]), (bookSettings, [.bookSettings])].flatMap { $0.0 ? $0.1 : [] })
+    }
 }
 
 /// A panel that is read from the book.
 public enum WorkspacePanel: Hashable, Sendable, CaseIterable {
+    /// About the whole book, whatever is selected and also without any sheet.
+    case sheets, bookSettings
     /// About the requested sheet, or the page of it that is selected.
     case layouts, inspector
-    /// About the whole book, whatever is selected and also without any sheet.
-    case bookSettings
+    /// What layout changes have set aside on the requested sheet.
+    case kept
 
-    var isAboutSelection: Bool { self != .bookSettings }
+    var isAboutSelection: Bool { Self.ofSelection.contains(self) }
+    static let ofSelection: Set<Self> = [.layouts, .inspector, .kept]
 }
 
 /// One reading of a panel. Its answer is shown only if the workspace still takes it.
@@ -180,12 +187,20 @@ public final class BookWorkspace {
 
     /// Counts what the panels were about: another sheet, page, photo or asset is another selection, and so is the same one when the user comes back to it.
     @ObservationIgnored public private(set) var selectionGeneration = 0
-    private struct Selection: Equatable { let sheet: String?, page: PageSide?, subject: InspectorSubject }
+    private struct Selection: Equatable {
+        let sheet: String?, page: PageSide?, subject: InspectorSubject
+        var photo: InspectorSubject? { if case .photo = subject { subject } else { nil } }
+    }
     private var selection: Selection { Selection(sheet: requestedSheetID, page: requestedPage, subject: inspectorSubject) }
     private func selecting(_ change: () -> Void) {
         let before = selection
         change()
-        if selection != before { selectionGeneration += 1 }
+        let now = selection
+        guard now != before else { return }
+        selectionGeneration += 1
+        if now.sheet != before.sheet || now.page != before.page { return outdate(WorkspacePanel.ofSelection) }
+        // The Inspector has the settings of a photo beside those of its sheet, which stay once the photo is closed. Of what else is on its way the answers are not taken any more.
+        outdate(WorkspacePanel.ofSelection.filter { !isSettled($0) || $0 == .inspector && now.photo != nil && now.photo != before.photo })
     }
 
     // MARK: - The layout of the window
@@ -230,12 +245,18 @@ public final class BookWorkspace {
         return WorkspaceRefreshScope(sheets: true, layouts: isConcerned, inspector: isConcerned, bookSettings: changedSheets == nil, assets: concernsSources)
     }
 
+    /// The panels that do not show the book as it is, and that nobody has begun to read again. Another selection puts those here that are about it; whoever hears of another reason does so with
+    /// `outdate`. What reads the panels follows it (`PanelReader` of ImageFlowPanels).
+    public private(set) var outdated: Set<WorkspacePanel> = []
+    public func outdate(_ panels: Set<WorkspacePanel>) { set(\.outdated, outdated.union(panels)) }
+
     /// Answers may overtake each other.
     @ObservationIgnored private var asked: [WorkspacePanel: Int] = [:]
     @ObservationIgnored private var taken: [WorkspacePanel: Int] = [:]
 
     /// A panel is about to be read, for this sheet and this page of it. The settings of the book are of neither.
     public func read(_ panel: WorkspacePanel, of sheet: String? = nil, page: PageSide? = nil) -> WorkspaceReading {
+        set(\.outdated, outdated.subtracting([panel]))
         asked[panel, default: 0] += 1
         return WorkspaceReading(panel: panel, sheet: sheet, page: page, selectionGeneration: selectionGeneration, turn: asked[panel]!)
     }
@@ -255,7 +276,7 @@ public final class BookWorkspace {
     /// How often a panel has been read.
     public func readings(of panel: WorkspacePanel) -> Int { asked[panel, default: 0] }
     /// The newest reading has been answered: the panel shows every change that it was read for.
-    public func isSettled(_ panel: WorkspacePanel) -> Bool { asked[panel] == taken[panel] }
+    public func isSettled(_ panel: WorkspacePanel) -> Bool { asked[panel] == taken[panel] && !outdated.contains(panel) }
 
     /// Only what is another is told to the views.
     private func set<Value: Equatable>(_ property: ReferenceWritableKeyPath<BookWorkspace, Value>, _ value: Value) {

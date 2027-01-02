@@ -16,15 +16,19 @@ final class ConversionQuestionTests: OpenBookTestCase {
 
         init(_ editing: BookEditing, _ answer: ConversionAnswer?) {
             self.answer = answer
-            var book = BookObserver()
+            var book = BookParticipant()
             book.askConversion = { [weak self] question in
                 self?.asked.append(question)
                 while self?.waits == true { try? await Task.sleep(for: .milliseconds(5)) }
                 return self?.answer
             }
-            book.onRefusal = { [weak self] in self?.refusals.append($0) }
-            book.onNotice = { [weak self] in self?.notices.append($0) }
-            token = editing.observe(book)
+            token = editing.observe(as: book) { [weak self] in
+                switch $0 {
+                case .refused(let words): self?.refusals.append(words)
+                case .notice(let words): self?.notices.append(words)
+                default: break
+                }
+            }
         }
     }
     private func title(_ editing: BookEditing) async throws -> ImageFlowBookCore.Value? { try await Value(parsing: editing.session.current.snapshot.project).record?["title"] }

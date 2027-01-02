@@ -165,8 +165,8 @@ class AppTestCase: XCTestCase {
     func ready(_ document: BookDocument) async throws -> (document: BookDocument, book: BookWindowController) {
         let book = try XCTUnwrap(document.book)
         listen(to: book)
-        // Its photos and texts come after its sheets.
-        try await wait(for: "the book can be edited", within: 60) { book.allows(.newSpread) && book.assets != nil }
+        // Its photos and texts come after its sheets, and the strip has them a moment after they were read.
+        try await wait(for: "the book can be edited", within: 60) { book.allows(.newSpread) && book.assets == book.assetStrip.model.state }
         return (document, book)
     }
     /// Which sheets looked different each time the book was drawn since it was opened here, or `all`; not where none did.
@@ -174,14 +174,12 @@ class AppTestCase: XCTestCase {
     private func listen(to book: BookWindowController) {
         guard listeners[ObjectIdentifier(book)] == nil else { return }
         let listener = Listener()
-        var observer = BookObserver()
-        observer.onDrawn = { [weak listener, weak book] drawing in
+        listener.observation = book.editing.observe { [weak listener, weak book] event in
             // What the window opens with is no drawing anew.
-            guard book?.workspace.sheets != nil else { return }
+            guard case .drawn(let drawing) = event, book?.workspace.sheets != nil else { return }
             let sheets = drawing.redraw?.sorted() ?? ["all"]
             if !sheets.isEmpty { listener?.drawn.append(sheets) }
         }
-        listener.observation = book.editing.observe(observer)
         listeners[ObjectIdentifier(book)] = listener
     }
     /// As ⌘W does.

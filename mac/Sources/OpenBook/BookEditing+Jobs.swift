@@ -19,7 +19,7 @@ extension BookEditing {
                 try Task.checkCancellation()
                 if let unread { throw unread }
                 // While one window is settled, and while files are read, the user can go on in another.
-                guard running > 0 || observers.contains(where: { $0.hasInput?() == true }) else { return }
+                guard running > 0 || observers.contains(where: { $0.participant.hasInput?() == true }) else { return }
             }
             throw SourceFailure(errorDescription: "The book is still being edited. Finish what you are typing, and try again.")
         }
@@ -38,7 +38,7 @@ extension BookEditing {
     }
 }
 
-/// What the user is in the middle of in a window (`BookObserver.work`).
+/// What the user is in the middle of in a window (`BookParticipant.work`).
 public struct WindowWork {
     /// Something is open on the page, or is typed or dragged there.
     public var isEditing = false

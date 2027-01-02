@@ -54,7 +54,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         book.begin { [weak book] in
             if await edits.select(format: format, label: "Format changed to " + label, shown: shown) { return }
             settings.revert()
-            book?.refreshBookSettings()
+            book?.workspace.outdate([.bookSettings])
         }
     }
 
@@ -72,11 +72,11 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         book.begin { [weak book] in
             if await edits.set(target, to: value, label: label, shown: basis?.book) { return }
             settings.revert(target.editPath)
-            book?.refreshBookSettings()
+            book?.workspace.outdate([.bookSettings])
         }
     }
 
-    /// The settings of the whole book, as the window has read them (`BookWindowController.refreshBookSettings`). They are about no sheet.
+    /// The settings of the whole book, as they were read for the window (`PanelReader`). They are about no sheet.
     func applyBookSettings(_ state: InspectorForm, revision: String? = nil) {
         // As in the Inspector: controls that go enter what they hold back first.
         if !model.settings.keepsControls(for: state) { model.settings.commitPending() }

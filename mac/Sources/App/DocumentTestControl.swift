@@ -161,7 +161,7 @@ final class DocumentTestControl {
                     : ParameterAddress(sheet: ExactString(form.state.spreadId), page: form.state.page, key: ExactString(key))
                 form.onChangeParameter?(address, value, form.basis)
             case "state", nil:
-                book.refreshInspector()
+                book.workspace.outdate([.inspector])
             default:
                 return ["error": "unknown inspector op"]
             }

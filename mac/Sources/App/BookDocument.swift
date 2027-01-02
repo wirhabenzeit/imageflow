@@ -177,10 +177,7 @@ final class BookDocument: NSDocument {
         if let date = current.folderModified, fileModificationDate != date { fileModificationDate = date }
         for controller in windowControllers { controller.setDocumentEdited(hasUnsavedEdits) }
         sync?.lookAtWork()
-        for book in books {
-            book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
-            book.historyChanged()
-        }
+        for book in books { book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits) }
     }
 
     private func readFormat() async {
