@@ -112,6 +112,10 @@
     "a7941d5244bc7634faaaccc58d09de2cf1b2bf4021d15cfe8e74d97ec0d4f73d": {
       "template": "typography",
       "app": "1.0.0-beta.45"
+    },
+    "ada1cbd8e688fd2943ce909189da7d2c7c9c768f0739a285f52af9bec2445d24": {
+      "template": "starter",
+      "app": "1.3.0-beta.1"
     }
   }
 }
