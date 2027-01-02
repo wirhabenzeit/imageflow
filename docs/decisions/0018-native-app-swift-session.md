@@ -53,7 +53,7 @@ Decided with #803. The native app takes over what the Electron app left on a Mac
 | The `-native-` in the names of the release files | date open | no later release can become the pinned one (`scripts/release-app.mjs`), as that is found by these names |
 | What `scripts/generate-update-feeds.mjs` makes for `1.2.0-beta.1` alone: `updates/native/…/RELEASES.json` and the unsigned `appcast.xml` of the pinned release | date open | no Mac with `1.2.0-beta.1` is to get an update any more. `firstNativeRelease` also keeps that release out of the signed appcasts and the check for the import, which stays while it is published |
 | The six preferences that `preferences.json` still has as 1.2.0 wrote them, and their copy into the defaults (`NativeSettings.migrate`) | date open | nobody is expected to start from 1.2.0 any more. The file itself stays ([0021](0021-what-is-kept-where.md)) |
-| Taking over `native-settings.json` and `native-recents.json`, the names before `1.2.0-beta.1` | with `LegacyImport` | no such build was ever released |
+| Taking over `native-settings.json` and `native-recents.json`, the names before `1.2.0-beta.1` | next release | done: removed after 1.2.0; no such build was ever released |
 
 *Since then (2026-12-31):* the rows from the lock on were added. "date open" means that only the condition is known, and no release has been chosen.
 

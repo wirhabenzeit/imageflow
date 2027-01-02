@@ -14,10 +14,10 @@ import { boxDeclaration } from './photo-sets';
 import { coverInstance, scopeSpread, scopeState, sheetIn } from './project';
 import type { PageSide, Project, SpreadState, Values } from './project';
 
-// What the editor's panel shows for a selection, as plain data. Electron draws its Inspector from this; a host that
-// cannot run the editor's React (a native shell) draws the same sections, fields and family choices, and sends each edit as
-// one `set_parameter` command (ADR 0016). There is no function, class, Map or Set in the result: it is JSON as it
-// stands, and survives a round trip through JSON unchanged.
+// What an editor's controls show for a selection, as plain data. The native app computes the same model in Swift and
+// draws its Inspector natively, sending each edit as one `set_parameter` command (ADR 0016); the page's edit popovers
+// and custom-editor fallbacks read this model in React. There is no function, class, Map or Set in the result: it is
+// JSON as it stands, and survives a round trip through JSON unchanged.
 //
 // What is decided here, and so the same in every host:
 //  - which scopes have sections: the book's settings, the selected sheet's layout (or the cover's), the selected box's or
@@ -30,14 +30,14 @@ import type { PageSide, Project, SpreadState, Values } from './project';
 //
 // Conditions. A section holds its FULL tree: a node whose `when` fails for the saved values is still in it, with its
 // condition kept as data, together with the section's resolved `values`. `visibleControls(section.nodes, values)` is the
-// tree to show now, which is what the Electron Inspector (`ModelFields`: saved values) shows; the edit popover evaluates
+// tree to show now (saved values, as `ModelFields` renders for custom-editor fallbacks); the edit popover evaluates
 // the same tree against values with its unsaved drafts laid over them (`editBlocks`, `withDrafts`). A host that
 // re-evaluates as the user edits never has to ask for a new model to reveal a control.
 //
 // Custom editors. The parameters an editor owns are left out of the normal sections, as the editor itself shows them, and
 // returned again as `editor-fallback` sections of generated controls. Whether a host draws them is its decision, from its
-// capabilities (`panel-editors`): a host with the editor shows its component, one without shows the fallback, and Electron
-// shows it when an editor frame fails. The model does not look at capabilities, so the same model serves both.
+// capabilities (`panel-editors`): a host with the editor shows its component (falling back if its frame fails), and one
+// without shows the fallback. The model does not look at capabilities, so the same model serves both.
 
 /**
  * The address of a parameter, exactly as `set_parameter` takes it (mac/Sources/Agents/CommandSchemas.swift): `{ op: 'set_parameter',
@@ -190,7 +190,7 @@ function mapTree<L, G>(tree: readonly ControlTree[], leaf: (node: Extract<Contro
   });
 }
 
-/* ---------- drawing and writing the model's fields (the Electron panel, the reference renderer) ---------- */
+/* ---------- drawing and writing the model's fields (popovers and custom-editor fallbacks) ---------- */
 
 /**
  * The generated controls of the custom editor a host does not show (its frame failed, or the host lacks `panel-editors`):

@@ -78,20 +78,6 @@ final class ElectronSettingsTests: XCTestCase {
         XCTAssertEqual(settings.appearance, .system)
     }
 
-    /// Builds before 1.2.0-beta.1 wrote `native-settings.json`. With it the Electron app's settings are not read a second time.
-    func testTheSettingsOfAnEarlierNameAreKept() throws {
-        try electron(#"{"appearance":"dark"}"#)
-        try Data(#"{"appearance":"light","syncedBooks":[]}"#.utf8).write(to: folder.appendingPathComponent("native-settings.json"))
-        let settings = NativeSettings(userData: folder)
-        XCTAssertEqual(settings.file.lastPathComponent, "preferences.json")
-        XCTAssertEqual(settings.appearance, .light)
-        XCTAssertEqual(try ElectronSettings.takeOver(into: settings), [])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("native-settings.json").path))
-        // One of the present name is not replaced by an older one.
-        try Data(#"{"appearance":"dark"}"#.utf8).write(to: folder.appendingPathComponent("native-settings.json"))
-        XCTAssertEqual(NativeSettings(userData: folder).appearance, .light)
-    }
-
     @MainActor
     func testTheElectronAppsListIsTakenOverOnce() throws {
         let id = UUID().uuidString.lowercased(), cover = "data:image/jpeg;base64," + Data("cover".utf8).base64EncodedString()

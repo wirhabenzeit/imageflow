@@ -277,10 +277,10 @@ export function ModelList({ nodes, field }: { nodes: readonly InspectorNode[]; f
     </fieldset>);
 }
 
-// The generated controls of a model section, the way the Inspector draws them (ADR 0016: Electron is the reference
-// renderer of the description). `nodes` are the section's full tree; the controls to show are those whose conditions hold
-// for `values`, the section's resolved values with whatever the caller has not saved yet laid over them. `update` is
-// given the field, whose `target` is the address of its parameter, and the new value.
+// The generated controls of a model section (ADR 0016), used for custom-editor fallbacks. `nodes` are the section's full
+// tree; the controls to show are those whose conditions hold for `values`, the section's resolved values with whatever
+// the caller has not saved yet laid over them. `update` is given the field, whose `target` is the address of its
+// parameter, and the new value.
 export function ModelFields({ nodes, values, update }: {
   nodes: readonly InspectorNode[]; values: Values; update: (field: FieldNode, value: Value) => void;
 }) {

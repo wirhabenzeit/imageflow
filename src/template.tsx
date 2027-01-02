@@ -441,8 +441,8 @@ export type LayoutPickerProps = {
   document: Values; format: ResolvedFormat; readOnly: boolean; commit: () => void; cancel: () => void;
 };
 // A family's picker is the app's own segmented choice by one variant tag (`choice`) or several (`choices`), or the template's
-// `component`. A component is an enhancement over the axes: with `choices` beside it, Electron draws the component and a
-// host that cannot run template components is to draw the axes instead (ADR 0016). Never beside `choice`: ImageFlow 1.0
+// `component`. A component is an enhancement over the axes: with `choices` beside it, a host that runs template picker
+// components draws the component and one that cannot draws the axes instead (ADR 0016). Never beside `choice`: ImageFlow 1.0
 // requires exactly one of `choice` and `component`, so a 1.0 build would refuse that pair; the axes beside a component go
 // in `choices` (one axis for a single tag), which a 1.0 build ignores.
 const componentWithChoiceMessage = 'A picker cannot have a component beside a choice. Declare the axis as picker.choices with one axis beside the component, because ImageFlow 1.0 rejects a component beside a choice.';
