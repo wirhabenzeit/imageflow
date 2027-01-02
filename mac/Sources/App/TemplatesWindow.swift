@@ -9,10 +9,10 @@ import UniformTypeIdentifiers
 @MainActor
 final class TemplatesWindow: NSWindowController {
     let state = TemplatesState()
-    private let templates: AppTemplates, sync: AppSync
+    private let templates: AppTemplates, sync: AppSync, ports: AppPorts
 
-    init(_ templates: AppTemplates, _ sync: AppSync) {
-        (self.templates, self.sync) = (templates, sync)
+    init(_ templates: AppTemplates, _ sync: AppSync, _ services: WindowServices) {
+        (self.templates, self.sync, ports) = (templates, sync, services.ports)
         let window = NSWindow([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         super.init(window: window)
         (window.title, window.toolbarStyle) = ("Templates", .unified)
@@ -24,7 +24,7 @@ final class TemplatesWindow: NSWindowController {
         templates.onChange { [weak self] in self?.show() }
         sync.onChange { [weak self] in self?.showSync() }
         showSync()
-        fillWindow(with: TemplatesContentView(state: state), size: NSSize(width: 860, height: 600), minSize: NSSize(width: 700, height: 440), hasToolbar: true, savedAs: "TemplatesWindow")
+        fillWindow(with: TemplatesContentView(state: state), size: NSSize(width: 860, height: 600), minSize: NSSize(width: 700, height: 440), hasToolbar: true, savedAs: services.preferences.frameName("TemplatesWindow"))
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -50,7 +50,7 @@ final class TemplatesWindow: NSWindowController {
         guard let window else { return }
         switch action {
         case .newBook: (NSApp.delegate as? DocumentAppDelegate)?.newBooks.open(choosing: template.id)
-        case .showInFinder: Outside.show(template.folder)
+        case .showInFinder: ports.show(template.folder)
         case .export:
             attempt { [self] in
                 guard let place = await place(for: template, window) else { return }
@@ -61,7 +61,7 @@ final class TemplatesWindow: NSWindowController {
             }
         case .remove:
             attempt { [self] in
-                guard await AppPorts.answer(to: SyncQuestion.removing(template), on: window) == 0 else { return }
+                guard await ports.answer(to: SyncQuestion.removing(template), on: window) == 0 else { return }
                 try await templates.library.remove(template.id)
                 state.results = [.init("\(template.label) \(template.version) was moved to the Trash.")]
             }
@@ -69,7 +69,7 @@ final class TemplatesWindow: NSWindowController {
     }
     private func place(for template: LibraryTemplate, _ window: NSWindow) async -> URL? {
         let name = (template.label + " " + template.version).trimmingCharacters(in: .whitespaces)
-        return await AppPorts.place(.init(purpose: .exportTemplate, title: "Export Template", prompt: "Export", name: String(name.map { "/\\:".contains($0) ? "-" : $0 }), types: [Self.archive]), on: window)
+        return await ports.place(.init(purpose: .exportTemplate, title: "Export Template", prompt: "Export", name: String(name.map { "/\\:".contains($0) ? "-" : $0 }), types: [Self.archive]), on: window)
     }
     private static var archive: UTType { UTType(filenameExtension: TemplateArchive.fileExtension) ?? .data }
 
@@ -77,7 +77,7 @@ final class TemplatesWindow: NSWindowController {
 
     /// From these folders and files, or from those the user chooses.
     func importTemplates(_ urls: [URL]?) {
-        guard let window, !state.isBusy else { return QuietChecks.beep() }
+        guard let window, !state.isBusy else { return ports.beep() }
         state.isBusy = true
         attempt { [self] in
             defer { state.isBusy = false }
@@ -102,18 +102,18 @@ final class TemplatesWindow: NSWindowController {
     @MainActor private final class TrustAnswer { var isAllowed = false, template: LibraryTemplate? }
 
     private func agrees(to asked: TemplateImport, _ answer: TrustAnswer, _ window: NSWindow) async -> Bool {
-        if let question = SyncQuestion.replacing(asked), await AppPorts.answer(to: question, on: window) != 0 { return false }
+        if let question = SyncQuestion.replacing(asked), await ports.answer(to: question, on: window) != 0 { return false }
         let alert = SyncQuestion.importing(asked.template).alert
         if !asked.template.network.isEmpty {
             alert.showsSuppressionButton = true
             alert.suppressionButton?.title = SyncQuestion.allowSites
         }
-        let response = await AppPorts.answer(to: alert, on: window)
+        let response = await ports.answer(to: alert, on: window)
         (answer.isAllowed, answer.template) = (alert.suppressionButton?.state == .on && !asked.template.network.isEmpty, asked.template)
         return response == .alertFirstButtonReturn
     }
     private func sources(_ window: NSWindow) async -> [URL]? {
-        await AppPorts.open(.init(purpose: .importTemplates, title: "Import Templates", message: "Choose template folders or .imageflow-template files.", prompt: "Import",
+        await ports.open(.init(purpose: .importTemplates, title: "Import Templates", message: "Choose template folders or .imageflow-template files.", prompt: "Import",
                                   types: [Self.archive, .folder], folders: true, several: true), on: window)
     }
 }

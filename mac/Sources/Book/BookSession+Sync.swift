@@ -19,6 +19,8 @@ extension BookSession {
     /// version is taken in. At once and from any thread, so that it counts from the first key on. Throws `syncing` while one is being put in place, also until
     /// a pull that could not end is finished: what the user would begin then is of a book that is about to be another.
     public nonisolated func beginEdit() throws -> OpenEdit { try OpenEdit(openEdits) }
+    /// Returns when `beginEdit` throws no more, as no synced version is being put in place. Throws when that is not so by `end`, when the asking task is cancelled, or with the book.
+    public nonisolated func mayBeginEdit(by end: ContinuousClock.Instant) async throws { try await openEdits.letGone(by: end) }
 
     /// `isBusy` says whether an edit is under way in a queue in front of the session (`waitBeforeClosing`): then no synced version is taken in.
     public nonisolated func holdBackSync(while isBusy: @escaping @Sendable () -> Bool) { queues.add(isBusy: isBusy) }

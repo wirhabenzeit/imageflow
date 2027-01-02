@@ -15,21 +15,24 @@ import SwiftUI
 final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let access: AgentAccess
     private let sync: AppSync
-    private let userData: URL, pictures: PictureLibraries?
+    private let userData: URL, pictures: PictureLibraries?, photosLibrary: any PhotosLibraryPort, apps: OtherApps, ports: AppPorts, preferences: PanelPreferences
     let state: AppSettingsState
-    private let tabs = SettingsTabs()
+    private let tabs: SettingsTabs
     /// Observes app launches/quits via NSWorkspace while the Sources pane is visible so Lightroom status updates without polling.
     private var workspaceObservers: [NSObjectProtocol] = []
     private var plugin: PictureWatch?, photos: PhotosSubscription?
     private static let lastPane = "SettingsPane"
-    init(_ access: AgentAccess, _ sync: AppSync, _ updates: UpdatesState, userData: URL, pictures: PictureLibraries?) {
+    /// `isShowingBooksWithWebKit`: in this run; a change counts from the next launch on.
+    init(_ access: AgentAccess, _ sync: AppSync, _ updates: UpdatesState, userData: URL, pictures: PictureLibraries?, isShowingBooksWithWebKit: Bool, services: AppServices) {
         state = AppSettingsState(updates: updates)
+        (photosLibrary, apps, ports, preferences) = (services.windows.photos, services.otherApps, services.ports, services.windows.preferences)
+        tabs = SettingsTabs(grows: services.ports.isAttended)
         (self.access, self.sync, self.userData, self.pictures) = (access, sync, userData, pictures)
         super.init(window: NSWindow([.titled, .closable]))
         wire()
         state.version = Self.version
-        state.isShowingBooksWithWebKit = engine is WebKitEngine
-        state.canChooseFolder = !CheckMode.isRelease
+        state.isShowingBooksWithWebKit = isShowingBooksWithWebKit
+        state.canChooseFolder = services.canSyncThroughFolder
         state.readSyncing = { [sync] in Self.syncing(sync) }
         state.readAgents = { [access] in .init(isOn: access.isOn, status: access.words, hasProblem: access.problem != nil) }
         refresh()
@@ -39,10 +42,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         setUpWindow()
         window.contentViewController = tabs
         window.toolbarStyle = .preference
-        select(BookJobs.automated ? .general : UserDefaults.standard.string(forKey: Self.lastPane).flatMap(SettingsPane.init) ?? .general)
+        select((preferences.object(Self.lastPane) as? String).flatMap(SettingsPane.init) ?? .general)
         window.center()
         plugin = pictures?.watchPlugin { [weak self] in Task { @MainActor in self?.lookAtLightroom() } }
-        photos = PhotosLibraries.shared.subscribe { [weak self] event in if case .status = event { Task { @MainActor in self?.lookAtPhotos() } } }
+        photos = photosLibrary.subscribe { [weak self] event in if case .status = event { Task { @MainActor in self?.lookAtPhotos() } } }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -69,7 +72,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func shown(_ pane: SettingsPane) {
-        if !BookJobs.automated { UserDefaults.standard.set(pane.rawValue, forKey: Self.lastPane) }
+        preferences.set(pane.rawValue, Self.lastPane)
         stopWorkspaceObservers()
         if pane == .sources, window?.isVisible == true {
             let center = NSWorkspace.shared.notificationCenter
@@ -100,7 +103,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         state.onSource = { [weak self] in self?.act($0) }
         state.onAddAgent = { [weak self] id in if let app = AgentApp(rawValue: id) { self?.add(to: app) } }
         state.onCopyConfiguration = { [weak self] in self?.copyConfiguration() }
-        state.onSyncWayOut = { _ in Outside.open(URL(string: "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings:icloud")!) }
+        state.onSyncWayOut = { [ports] _ in ports.open(URL(string: "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings:icloud")!) }
         state.onSyncTemplatesHere = { [weak self] in self?.sync.templates.answer(.syncHere, to: nil, self?.sync.connection?.storage.id) }
         state.onSetAgents = { [weak self] enabled in self?.setAgents(enabled) }
         state.onChooseSync = { [weak self] choice in self?.chooseSync(choice) }
@@ -111,7 +114,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func show(_ error: Error) {
-        DispatchQueue.main.async { [weak self] in if let window = self?.window { AppPorts.tell(error, on: window) } }
+        DispatchQueue.main.async { [weak self] in if let window = self?.window { self?.ports.tell(error, on: window) } }
     }
 
     // MARK: General
@@ -130,8 +133,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     // MARK: Sources
 
     private func lookAtLightroom() {
-        guard window?.isVisible == true, pane == .sources, let app = OtherApps.lightroom else { return }
-        let place = LightroomApp.application(in: OtherApps.agents.applications), connected = pictures?.plugin
+        guard window?.isVisible == true, pane == .sources, let app = apps.lightroom else { return }
+        let place = LightroomApp.application(in: apps.agents.applications), connected = pictures?.plugin
         Task {
             let isRunning = await app.isRunning()
             let plugin = await offMain { app.pluginStatus() }
@@ -142,17 +145,17 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
     }
     private func lookAtPhotos() {
-        let access = PhotosLibraries.shared.status
+        let access = photosLibrary.status
         if state.photosAccess != access { state.photosAccess = access }
         let photos = URL(fileURLWithPath: "/System/Applications/Photos.app")
         state.photosIcon = FileManager.default.fileExists(atPath: photos.path) ? photos : nil
     }
     private func act(_ action: SourceStatus.Action) {
         switch action {
-        case .openSystemSettings: Outside.open(BookWindowController.photosPrivacySettings)
+        case .openSystemSettings: ports.open(AssetOperationsController.photosPrivacySettings)
         case .allowPhotos:
             Task {
-                state.photosAccess = await PhotosLibraries.shared.requestAccess()
+                state.photosAccess = await photosLibrary.requestAccess()
                 pictures?.checkAccess()
             }
         case .openLightroom: withLightroom { try await $0.launch(); return nil }
@@ -160,7 +163,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
     }
     private func withLightroom(_ work: @escaping @Sendable (LightroomApp) async throws -> String?) {
-        guard let app = OtherApps.lightroom, !state.isLightroomBusy else { return }
+        guard let app = apps.lightroom, !state.isLightroomBusy else { return }
         (state.isLightroomBusy, state.lightroomError, state.lightroomNotice) = (true, nil, nil)
         Task {
             do { state.lightroomNotice = try await work(app) } catch { state.lightroomError = error.localizedDescription }
@@ -174,12 +177,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     func setAgents(_ enabled: Bool) {
         do { try access.set(enabled) } catch {
             state.showWhatIs()
-            if let window { AppPorts.tell(error, on: window) }
+            if let window { ports.tell(error, on: window) }
         }
     }
 
     private func lookAtAgentApps() {
-        let apps = OtherApps.agents, launch = OtherApps.agentLaunch(userData)
+        let apps = apps.agents, launch = OtherApps.agentLaunch(userData)
         Task {
             let states = await offMain { apps.installed(launch) }
             show(states, found: Set(state.agentApps.compactMap { AgentApp(rawValue: $0.id) }))
@@ -189,7 +192,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
     private func show(_ states: [AgentApp: AgentAppState], found: Set<AgentApp>) {
         let rows = AgentApp.allCases.filter { $0.isShownAlways || found.contains($0) }.map {
-            AgentAppRow(id: $0.rawValue, name: $0.name, state: states[$0].flatMap { AgentAppRow.State(rawValue: $0.rawValue) }, application: OtherApps.agents.application(of: $0))
+            AgentAppRow(id: $0.rawValue, name: $0.name, state: states[$0].flatMap { AgentAppRow.State(rawValue: $0.rawValue) }, application: apps.agents.application(of: $0))
         }
         if rows != state.agentApps { state.agentApps = rows }
     }
@@ -199,7 +202,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let launch = OtherApps.agentLaunch(userData)
         Task {
             do {
-                state.agentNotice = app == .claude ? try await OtherApps.offerExtension(launch, in: userData, version: Self.version) : try await OtherApps.agents.add(launch, to: app)
+                state.agentNotice = app == .claude ? try await apps.offerExtension(launch, in: userData, version: Self.version, ports) : try await apps.agents.add(launch, to: app)
             } catch { state.agentError = error.localizedDescription }
             state.addingTo = nil
             lookAtAgentApps()
@@ -208,11 +211,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private func copyConfiguration() {
         let text = OtherApps.agentLaunch(userData).configuration
         (state.agentNotice, state.agentError) = (nil, nil)
-        // The user may have something there while a check runs.
-        if BookJobs.automated { Outside.note(text) } else {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-        }
+        ports.copy(text)
         state.hasCopiedConfiguration = true
     }
 
@@ -242,7 +241,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         let asked = AppPorts.Opening(purpose: .syncFolder, message: "Choose the folder that books sync through, such as one on a drive that you use with several Macs.", prompt: "Choose",
                                      files: false, folders: true, makesFolders: true)
-        AppPorts.current.chooseFolder(asked, window) { [weak self] in self?.use($0?.first) }
+        ports.chooseFolder(asked, on: window) { [weak self] in self?.use($0?.first) }
     }
 
     private func use(_ folder: URL?) {
@@ -314,7 +313,11 @@ private final class SettingsTabs: NSTabViewController {
     private var heights: [SettingsPane: CGFloat] = [:]
     var pane: SettingsPane { SettingsPane.allCases[max(0, selectedTabViewItemIndex)] }
 
-    init() {
+    /// Whether the window is seen to take the height of another pane.
+    private let grows: Bool
+
+    init(grows: Bool) {
+        self.grows = grows
         super.init(nibName: nil, bundle: nil)
         tabStyle = .toolbar
         transitionOptions = []
@@ -356,6 +359,6 @@ private final class SettingsTabs: NSTabViewController {
         guard frame.size != size else { return }
         frame.origin.y += frame.height - size.height
         frame.size = size
-        window.setFrame(frame, display: true, animate: window.isVisible && !BookJobs.automated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        window.setFrame(frame, display: true, animate: window.isVisible && grows && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 }

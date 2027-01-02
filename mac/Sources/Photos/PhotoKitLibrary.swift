@@ -69,7 +69,11 @@ final class PhotoKitLibrary: PhotosLibraryPort {
     private let trackQueue = DispatchQueue(label: "imageflow.photos.track")
     private let observer = Mutex<ChangeObserver?>(nil)
 
-    init() {
+    /// The system's question is the user's to answer.
+    private let asksForAccess: Bool
+
+    init(asksForAccess: Bool) {
+        self.asksForAccess = asksForAccess
         let subscribers = PhotosSubscribers()
         self.subscribers = subscribers
         offsets = CaptureOffsets { subscribers.send(.changed($0)) }
@@ -109,8 +113,7 @@ final class PhotoKitLibrary: PhotosLibraryPort {
 
     /// Asks once (the system prompt) and answers the status after it.
     func requestAccess() async -> String {
-        // The system's question is the user's to answer, so a test run never brings it up.
-        guard status == "notDetermined", !CheckMode.isOn else { return status }
+        guard status == "notDetermined", asksForAccess else { return status }
         let result = await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
             PHPhotoLibrary.requestAuthorization(for: .readWrite) { continuation.resume(returning: Self.name($0)) }
         }

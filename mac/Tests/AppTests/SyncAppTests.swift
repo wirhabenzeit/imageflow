@@ -34,7 +34,6 @@ final class SyncAppTests: AppTestCase {
             await link?.close()
             agents?.stop()
             list?.close()
-            UnsavedSheet.place = nil
             for book in controller.books.compactMap(\.book) { await dismissSheets(of: book.bookWindow) }
             for document in controller.books { try await close(document) }
             await sync.stop()
@@ -203,7 +202,7 @@ final class SyncAppTests: AppTestCase {
         jobs.runCheck()
         try await wait(for: "the Book check", within: 120) { book.editing.checks.report != nil && !book.editing.checks.checking && book.editing.checks.findings.contains { $0.code == "source-unavailable" } }
         try await wait(for: "the pictures are drawn", within: 60) { !book.isDrawing && !book.previews.hasChangesToDraw }
-        jobs.asksInChecks = true
+        jobs.asksAboutProblems = true
         jobs.export(to: self.folder.appendingPathComponent("print.pdf"))
         try await wait(for: "the question", within: 180) { jobs.question.state != nil && book.bookWindow.attachedSheet != nil }
         XCTAssertTrue(document.sync?.isHoldingBack == true)
@@ -458,7 +457,7 @@ final class SyncAppTests: AppTestCase {
         let half = try starterBook("Half"), copy = folder.appendingPathComponent("Rescued.imageflow", isDirectory: true), sign = half.appendingPathComponent(".imageflow-sync-unfinished.json")
         // What a Mac leaves in a folder while it puts a version in place; this one was cut off, and that Mac is not this one.
         try Data("{}".utf8).write(to: sign)
-        UnsavedSheet.place = copy
+        record.places[.unsavedCopy] = copy
         let rescued = Task { try await self.open(half).document.fileURL }
         let (texts, titles) = try await alert()
         XCTAssertTrue(texts.contains { $0.contains("“Half” cannot be opened: a sync of it was not finished.") }, "\(texts)")
@@ -483,7 +482,7 @@ final class SyncAppTests: AppTestCase {
         let pier = outside.appendingPathComponent("pier.jpg"), note = outside.appendingPathComponent("Note.md")
         try files.copyItem(at: Self.repository.appendingPathComponent("sample/shared/photos/segla.jpg"), to: pier)
         try Data("We left ==early==.\n".utf8).write(to: note)
-        book.importFiles(paths: [pier.path, note.path], mode: .link)
+        book.assetOperations.importFiles(paths: [pier.path, note.path], mode: .link)
         try await wait(for: "both are linked") { book.assetOperations.question(of: nil).keys.count == 2 }
         try files.moveItem(at: pier, to: trash().appendingPathComponent("pier.jpg"))
         try await wait(for: "the photo is missing") { book.assets?.photos.contains { $0.state == .missing } == true }
@@ -495,7 +494,7 @@ final class SyncAppTests: AppTestCase {
         XCTAssertTrue(sheet.texts.contains("pier.jpg"), "\(sheet.texts)")
         XCTAssertTrue(sheet.texts.contains { $0.hasSuffix("/outside") }, "\(sheet.texts)")
         XCTAssertTrue(sheet.press(title: "Copy List"))
-        XCTAssertEqual(UnreachableCopiesSheet.copiedList?.hasSuffix("outside\n\tpier.jpg"), true)
+        XCTAssertEqual(record.copied.last?.hasSuffix("outside\n\tpier.jpg"), true)
         XCTAssertTrue(sheet.press(title: "Cancel"))
         try await wait(for: "the sheet is closed") { window.attachedSheet == nil }
         XCTAssertEqual(book.assetOperations.question(of: nil).keys.count, 2, "Nothing was copied")
@@ -504,7 +503,7 @@ final class SyncAppTests: AppTestCase {
     // MARK: Templates
 
     func testATemplateArrivesWithoutItsTrustAndGoesToTheTrashOnBothMacs() async throws {
-        let site = "https://tiles.example", source = folder.appendingPathComponent("Mapped", isDirectory: true), other = OtherLibrary(folder.appendingPathComponent("laptop data", isDirectory: true), try XCTUnwrap(usual), templatesOf: sync)
+        let site = "https://tiles.example", source = folder.appendingPathComponent("Mapped", isDirectory: true), other = OtherLibrary(folder.appendingPathComponent("laptop data", isDirectory: true), try XCTUnwrap(usual), trash: trash(in: folder.appendingPathComponent("laptop data", isDirectory: true)))
         do {
             try await chooseFolder()
             try await other.choose(shared)
@@ -590,10 +589,10 @@ private extension SyncAppTests {
     }
     /// What the app has for its books from a launch on, over the test's settings.
     func launch() {
-        let usual = usual!, templates = AppTemplates(userData, engine: usual.engine)
+        let usual = usual!, templates = AppTemplates(userData, engine: usual.engine, caches: usual.caches, trash: trash(in: userData))
         self.templates = templates
-        sync = AppSync(userData, engine: usual.engine, locations: usual.locations, pictures: usual.pictures, timing: Self.timing) { templates }
-        controller.start(DocumentSetup(engine: usual.engine, options: usual.options, locations: usual.locations, areCopies: usual.areCopies, pictures: usual.pictures, sync: sync, recents: usual.recents, drafts: usual.drafts, patience: usual.patience))
+        sync = AppSync(userData, engine: usual.engine, locations: usual.locations, pictures: usual.pictures, timing: Self.timing, compiled: usual.caches.compiledTemplates) { templates }
+        controller.start(DocumentSetup(engine: usual.engine, work: usual.work, locations: usual.locations, areCopies: usual.areCopies, pictures: usual.pictures, sync: sync, windows: usual.windows, caches: usual.caches, changesPages: nil, recents: usual.recents, drafts: usual.drafts, patience: usual.patience))
         sync.start()
     }
     func chooseFolder() async throws {
@@ -620,7 +619,7 @@ private extension SyncAppTests {
         return (document, laptop)
     }
     func otherMac(_ book: URL) async throws -> OtherMac {
-        let made = try await OtherMac(book, state: folder.appendingPathComponent("laptop state", isDirectory: true), shared: shared, XCTUnwrap(usual).engine)
+        let made = try await OtherMac(book, state: folder.appendingPathComponent("laptop state", isDirectory: true), shared: shared, XCTUnwrap(usual).engine, caches: services.caches)
         laptop = made
         return made
     }
@@ -689,7 +688,7 @@ private extension SyncAppTests {
         try await wait(for: "the books that sync. " + why, line: line) { await sync.syncing().filter(\.isFound).map { $0.folder.resolvingSymlinksInPath().path } == paths }
     }
     func showList() -> SyncedBooksWindow {
-        let window = SyncedBooksWindow(SyncedBooks(sync, controller))
+        let window = SyncedBooksWindow(SyncedBooks(sync, controller), services.windows)
         list = window
         window.showWindow(nil)
         return window
@@ -825,7 +824,7 @@ private final class OtherMac {
     private struct Silence: SyncSignals { func signals() -> AsyncStream<SyncSignal> { AsyncStream { _ in } } }
     private struct NotSynced: Error { let result: String }
 
-    init(_ book: URL, state: URL, shared: URL, _ engine: any EditorEngine) async throws {
+    init(_ book: URL, state: URL, shared: URL, _ engine: any EditorEngine, caches: AppCaches) async throws {
         folder = BookPlace.canonical(book)
         let locations = BookLocations(books: state), store = SyncStorage.ready(SyncRemote(FolderStore(root: shared, isExpected: true)), account: nil), parts = BookParts(engine)
         storage = try XCTUnwrap(store.id)
@@ -833,7 +832,7 @@ private final class OtherMac {
         await scheduler.syncsAutomatically(false)
         let opening = await scheduler.willOpen(folder)
         session = try await BookSession.open(folder, locations: locations, rules: parts.rules, outsideChanges: .watched)
-        editing = BookEditing(session, parts, isCopy: true, pictures: nil, facts: nil)
+        editing = BookEditing(session, parts, isCopy: true, pictures: nil, photos: nil, caches: caches, facts: nil)
         if await session.question != nil { try await session.answer(.same) }
         id = await scheduler.opened(opening, SyncableBook(session: session, pictures: nil))
     }
@@ -860,10 +859,10 @@ private final class OtherMac {
 @MainActor
 private final class OtherLibrary {
     let userData: URL, sync: AppSync, templates: AppTemplates
-    init(_ userData: URL, _ setup: DocumentSetup, templatesOf: AppSync) {
-        let templates = AppTemplates(userData, engine: setup.engine)
+    init(_ userData: URL, _ setup: DocumentSetup, trash: @escaping @Sendable (URL) throws -> Void) {
+        let templates = AppTemplates(userData, engine: setup.engine, caches: setup.caches, trash: trash)
         (self.userData, self.templates) = (userData, templates)
-        sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncAppTests.timing) { templates }
+        sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncAppTests.timing, compiled: setup.caches.compiledTemplates) { templates }
         sync.start()
     }
     func choose(_ folder: URL) async throws { try sync.choose(.folder(folder)) }

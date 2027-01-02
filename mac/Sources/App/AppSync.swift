@@ -33,6 +33,8 @@ final class AppSync {
     func onChange(_ body: @escaping () -> Void) { listeners.append(body) }
     private func changed() { for body in listeners { body() } }
     private let userData: URL, pictures: PictureLibraries?
+    /// Those of this Mac (`AppCaches`).
+    let compiledTemplates: PrecompiledTemplateBundles
 
     private var attempts = ConnectionAttempts()
     private var connecting = OneByOne()
@@ -51,22 +53,15 @@ final class AppSync {
         func send(_ signal: SyncSignal) { sender.yield(signal) }
     }
 
-    /// Checks need not wait a minute each time.
-    nonisolated static var usualTiming: SyncTiming {
-        var timing = SyncTiming()
-        if CheckMode.isOn, let poll = CheckMode.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
-        return timing
-    }
-
-    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping @Sendable (URL) -> BookLocations, pictures: PictureLibraries?, timing: SyncTiming = usualTiming, templates library: @escaping () -> AppTemplates) {
+    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping @Sendable (URL) -> BookLocations, pictures: PictureLibraries?, timing: SyncTiming, compiled: PrecompiledTemplateBundles, templates library: @escaping () -> AppTemplates) {
         (settings, self.locations, signals) = (NativeSettings.ofApp(userData), locations, Signals())
-        (self.userData, self.pictures) = (userData, pictures)
+        (self.userData, self.pictures, compiledTemplates) = (userData, pictures, compiled)
         setting = settings.sync
         templates = TemplateSync(userData, timing, library: { library().library }, templates: { library().templates })
         templates.onNote = { Logs.sync("templates", $0) }
         // Told of the storage by `connect`.
         scheduler = SyncScheduler(.none(reason: SyncConnection.notSetUp), locations: locations(userData), mac: Host.current().localizedName, signals: signals, timing: timing) { folder in
-            try await ClosedBook.open(folder, engine, locations, pictures)
+            try await ClosedBook.open(folder, engine, locations, pictures, compiled)
         }
         templates.onChange = { [weak self] in
             self?.keepAwake()
@@ -250,15 +245,6 @@ final class AppSync {
     }
     var keepsAwake: Bool { activity != nil }
 
-    // MARK: Compiled templates
-
-    /// The compiled templates of this Mac, for syncing a book: it sends what it has compiled, so that a device without a compiler can show the book. What another Mac has
-    /// compiled goes into the cache of `BookTemplate`, which takes it where the compiler is the same.
-    static func compiledTemplates() -> PrecompiledTemplateBundles {
-        PrecompiledTemplateBundles(cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")),
-                                   compiler: EsbuildTemplateCompiler.inApp().fingerprint)
-    }
-
     // MARK: Books that are not open
 
     /// The most that are looked at after a launch.
@@ -271,7 +257,7 @@ final class AppSync {
     /// Makes a book of one that only the storage has, which syncs from then on. What a download has brought that was cut off, the next one uses.
     func download(_ bookID: String, to folder: URL, progress: @escaping @Sendable (SyncProgress) async -> Void) async throws {
         try await scheduler.download(bookID, to: folder, staging: userData.appendingPathComponent("sync-downloads", isDirectory: true),
-                                     previews: pictures.map { AppPreviews($0.previews) }, templates: Self.compiledTemplates(), progress: progress)
+                                     previews: pictures.map { AppPreviews($0.previews) }, templates: compiledTemplates, progress: progress)
     }
 
     // MARK: Opening
@@ -292,7 +278,7 @@ final class AppSync {
 /// A book that syncs without a window, as `BookDocumentController` opens one with it: the same rules and pictures, and nothing that shows it. All of it ends with the session.
 @MainActor
 private enum ClosedBook {
-    static func open(_ folder: URL, _ engine: any HiddenPageProviding, _ locations: (URL) -> BookLocations, _ libraries: PictureLibraries?) async throws -> SyncableBook {
+    static func open(_ folder: URL, _ engine: any HiddenPageProviding, _ locations: (URL) -> BookLocations, _ libraries: PictureLibraries?, _ compiled: PrecompiledTemplateBundles) async throws -> SyncableBook {
         // What the template declares is only asked for by edits, of which there are none here.
         let parts = BookParts(engine), place = BookPlace.canonical(folder)
         let session = try await BookSession.open(place, locations: locations(place), rules: parts.rules, outsideChanges: .watched)
@@ -301,8 +287,8 @@ private enum ClosedBook {
             for await _ in session.events {}
             parts.declarations.end()
         }
-        guard let libraries else { return SyncableBook(session: session, pictures: nil, templates: AppSync.compiledTemplates()) }
+        guard let libraries else { return SyncableBook(session: session, pictures: nil, templates: compiled) }
         let pictures = await AppPictures.following(session, in: libraries, facts: { await DocumentPictures.facts(in: place) }) { await DocumentPictures.place(of: $0) }
-        return SyncableBook(session: session, pictures: pictures, templates: AppSync.compiledTemplates())
+        return SyncableBook(session: session, pictures: pictures, templates: compiled)
     }
 }

@@ -10,13 +10,13 @@ public struct ProofChoices: Equatable, Sendable {
 
     public init() {}
     /// The last ones, which are offered again for any book.
-    public init(_ store: UserDefaults) {
-        choose(spreadsPerSheet: store.integer(forKey: "proof.spreadsPerSheet"))
-        includesCover = store.object(forKey: "proof.includesCover") as? Bool ?? true
+    @MainActor public init(_ store: PanelPreferences) {
+        choose(spreadsPerSheet: store.object("proof.spreadsPerSheet") as? Int ?? 0)
+        includesCover = store.object("proof.includesCover") as? Bool ?? true
     }
-    public func save(to store: UserDefaults) {
-        store.set(spreadsPerSheet, forKey: "proof.spreadsPerSheet")
-        store.set(includesCover, forKey: "proof.includesCover")
+    @MainActor public func save(to store: PanelPreferences) {
+        store.set(spreadsPerSheet, "proof.spreadsPerSheet")
+        store.set(includesCover, "proof.includesCover")
     }
     /// Another number than those offered changes nothing.
     public mutating func choose(spreadsPerSheet count: Int) { if Self.densities.contains(count) { spreadsPerSheet = count } }

@@ -42,7 +42,7 @@ final class EditorBridge {
 
     /// The editor's page, one for each editor view: what it says of itself, and how what is open in it is ended.
     private(set) var livePage: LivePage?
-    let pageMenu = PageMenu()
+    let pageMenu: PageMenu
     /// The user is asked what to do about a page that cannot finish.
     var isAskingToDiscard = false
 
@@ -59,9 +59,12 @@ final class EditorBridge {
     /// The bar follows the page: the editor is live on a sheet.
     private var editBarFollows = false
     private var editBarVersion = -1
-    /// When the bar last changed, and the last note a check had the page send back.
+    /// When the bar last changed.
     private(set) var editBarAppliedAt = Date.distantPast
-    var pageNote = ""
+    #if !IMAGEFLOW_RELEASE
+    /// The last note that a check had the page send back.
+    private(set) var pageNote = ""
+    #endif
     /// Whether the user is editing in the page, as `reportEditing` last said.
     private(set) var isEditingInPage = false
     private(set) var editBarState: EditBarState = .none { didSet { host.editorEditBarDidChange(editBarState) } }
@@ -72,8 +75,6 @@ final class EditorBridge {
     private var carried: DraggedContent?
     /// What the editor page last said of the page that is selected there. Which one the window is about the workspace has (`requestedSide`).
     var reportedSelection: PageSelected? { livePage?.selection }
-    /// For automated tests: the files the page last asked for.
-    var filesAsked: AppAsksChooseFiles?
 
     private var started = 0.0
     private var captureTask: Task<Void, Never>?
@@ -90,6 +91,7 @@ final class EditorBridge {
          canvas: CanvasScrollView, editBar: EditBarView, statusBar: StatusBarView,
          canvasColumn: NSView, assetStripEdge: NSView) {
         self.host = host
+        pageMenu = PageMenu(host.ports)
         self.workspace = workspace
         self.previews = previews
         self.engine = engine
@@ -157,11 +159,8 @@ final class EditorBridge {
     }
 
     private func setSide(_ side: PageSide?) {
-        let before = workspace.requestedPage
         workspace.request(side: side)
         showPageOutline()
-        guard workspace.requestedPage != before else { return }
-        host.editorSideDidChange()
     }
 
     func showPageOutline() {
@@ -178,7 +177,7 @@ final class EditorBridge {
     /// A sheet, and the page of it that was clicked or stepped to.
     func select(_ sheet: String, side: PageSide? = nil) {
         guard !coordinator.isClosing, let index = workspace.index(of: sheet) else { return }
-        let changed = sheet != workspace.requestedSheetID, page = workspace.requestedPage
+        let changed = sheet != workspace.requestedSheetID
         if changed {
             forgetQueued()
             previews.abandonLayoutPreviewBatch()
@@ -189,7 +188,6 @@ final class EditorBridge {
         if canvas.document.selection != index { canvas.document.selection = index }
         host.editorSelectionDidMove(changed: changed)
         showPageOutline()
-        if !changed, workspace.requestedPage != page { host.editorSideDidChange() }
         advance()
         // Otherwise it is told when the sheet is open.
         if !changed, side != nil, holdsRequestedSheet, pending == nil { matchSelectedPage() }
@@ -269,16 +267,13 @@ final class EditorBridge {
                     // One that is only read is shown as its preview has it: the page would take edits.
                     guard !self.isReadOnly else {
                         self.host.reportStatus("This book is open for reading only.")
-                        return self.host.editorSideDidChange()
+                        return
                     }
                     if let browser = self.browser { self.setEditorVisible(browser, true) }
                     LaunchClock.note("live sheet")
                     self.startEditBar()
                     self.syncSelectionHint()
                     self.deliverClickIfReady()
-                    // The sheet is live: its layout and parameter state read at the revision the book has now —
-                    // after a save, a sidebar edit, an inspector edit or an undo reopened it here.
-                    self.host.editorDidBecomeLive()
                 }
             }
         }
@@ -458,13 +453,17 @@ final class EditorBridge {
     private func makeLivePage() -> LivePage {
         let next = LivePage(drafts: editing.drafts, host: self)
         editing.connect(next.channel, for: host.observation)
-        if BookJobs.automated {
-            next.channel.answer(AppAsksPing.self) { ping in
-                if let wait = ping.waitMs { try await Task.sleep(for: .milliseconds(wait)) }
-                return PagePong(text: ping.length.map { String(repeating: "x", count: $0) } ?? ping.text)
-            }
-            next.channel.observe(PageEventNote.self) { [weak self] note in self?.pageNote = note.text }
+        // What is marked is said of the sheet on this page, and each window has another one. What the sheets are called is the same for all.
+        next.channel.observe(PageEventMarks.self) { [weak host] in host?.panels.take($0) }
+        next.channel.observe(PageEventNames.self) { [status = editing.status] in status.take($0) }
+        #if !IMAGEFLOW_RELEASE
+        // What the checks of the channel ask and say.
+        next.channel.answer(AppAsksPing.self) { ping in
+            if let wait = ping.waitMs { try await Task.sleep(for: .milliseconds(wait)) }
+            return PagePong(text: ping.length.map { String(repeating: "x", count: $0) } ?? ping.text)
         }
+        next.channel.observe(PageEventNote.self) { [weak self] note in self?.pageNote = note.text }
+        #endif
         return next
     }
 

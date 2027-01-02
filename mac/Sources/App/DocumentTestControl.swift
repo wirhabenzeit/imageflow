@@ -27,8 +27,7 @@ import ImageFlowUpdates
 final class DocumentTestControl {
     private let controller: BookDocumentController
 
-    init?(_ controller: BookDocumentController) {
-        guard CheckMode.isOn else { return nil }
+    init(_ controller: BookDocumentController) {
         self.controller = controller
         let (lines, source) = AsyncStream<String>.makeStream()
         Thread.detachNewThread {
@@ -162,7 +161,7 @@ final class DocumentTestControl {
                     : ParameterAddress(sheet: ExactString(form.state.spreadId), page: form.state.page, key: ExactString(key))
                 form.onChangeParameter?(address, value, form.basis)
             case "state", nil:
-                book.refreshInspector()
+                book.workspace.outdate([.inspector])
             default:
                 return ["error": "unknown inspector op"]
             }
@@ -177,7 +176,7 @@ final class DocumentTestControl {
             let jobs = book.jobs
             if command["op"] as? String == "run" {
                 guard let path = command["path"] as? String else { return ["error": "export needs a path"] }
-                jobs.asksInChecks = false
+                jobs.asksAboutProblems = false
                 if command["surface"] as? String == "proof" {
                     jobs.exportProof(to: URL(fileURLWithPath: path))
                 } else {

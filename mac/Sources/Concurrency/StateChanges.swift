@@ -55,6 +55,16 @@ public final class StateChanges: Sendable {
         } onCancel: { wake(id) }
         try Task.checkCancellation()
     }
+    /// Returns whether it is so: at once, after the change that made it so, or false when the time is up. Throws once the task is cancelled.
+    public func wait(within limit: Duration, isolation: isolated (any Actor)? = #isolation, until isSo: () -> Bool) async throws -> Bool {
+        let end = ContinuousClock.now + limit
+        while !isSo() {
+            let left = end - .now
+            guard left > .zero else { return false }
+            try await next(within: left)
+        }
+        return true
+    }
     private func wake(_ id: Int) { state.withLock { $0.waiting.removeValue(forKey: id) }?.end() }
 
     /// How many wait.

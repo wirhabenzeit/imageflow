@@ -110,7 +110,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
 
     /// The book is known now, and none of its sheets is on show yet.
     func bookOpened(id: String?, folder: URL) {
-        let flag = BookFlag("canvas.hiddenCover", book: id, folder: folder.path)
+        let flag = BookFlag("canvas.hiddenCover", book: id, folder: folder.path, in: host.services.preferences)
         flag.adopt()
         (coverIsHidden, showsCover) = (flag, !flag.value)
     }
@@ -139,7 +139,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     @objc func toggleCanvasCover(_ sender: Any?) {
         // The selection does not stay on a sheet that goes.
         if showsCover, requested == canvas.document.coverIndex {
-            guard let other = workspace.sheet(at: requested == 0 ? 1 : 0), ids.count > 1 else { return QuietChecks.beep() }
+            guard let other = workspace.sheet(at: requested == 0 ? 1 : 0), ids.count > 1 else { return host.ports.beep() }
             host.goToSheet(other)
             if requested == canvas.document.coverIndex { return }
         }

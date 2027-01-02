@@ -16,8 +16,9 @@ import ImageFlowUI
 final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Only an engine with hidden pages: the templates of the books say in one what they declare.
     private let engine: any EditorEngine
-    private let options: LaunchOptions
-    private let launch: DocumentLaunch
+    let services: AppServices
+    private var launch: DocumentLaunch { services.launch }
+    var ports: AppPorts { services.ports }
     private var controller: BookDocumentController!
     #if !IMAGEFLOW_RELEASE
     private var testControl: DocumentTestControl?
@@ -26,24 +27,25 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     private var sentPhotos: PictureWatch?
     private(set) var agents: AgentAccess!
     private(set) var sync: AppSync!
-    private(set) lazy var updates = AppUpdates(NativeSettings.ofApp(launch.settings))
-    private(set) lazy var settings = SettingsWindow(agents, sync, updates.state, userData: launch.settings, pictures: pictures)
+    private(set) lazy var updates = AppUpdates(NativeSettings.ofApp(launch.settings), services.updates)
+    private(set) lazy var settings = SettingsWindow(agents, sync, updates.state, userData: launch.settings, pictures: pictures, isShowingBooksWithWebKit: engine is WebKitEngine, services: services)
     private lazy var synced = SyncedBooks(sync, controller)
-    private(set) lazy var syncedBooks = SyncedBooksWindow(synced)
+    private(set) lazy var syncedBooks = SyncedBooksWindow(synced, services.windows)
     /// Beside the settings, so that a run with settings of its own has a library and a list of its own, too.
-    private(set) lazy var templates = AppTemplates(launch.settings, engine: engine)
+    private(set) lazy var templates = AppTemplates(launch.settings, engine: engine, caches: services.caches, trash: services.trashTemplate)
     private(set) lazy var recents = RecentBooks(folder: launch.settings)
-    private(set) lazy var newBooks = NewBookWindow(templates, controller)
-    private(set) lazy var library = TemplatesWindow(templates, sync)
-    private(set) lazy var welcome = WelcomeWindow(recents, synced, controller, updates.state)
+    private(set) lazy var newBooks = NewBookWindow(templates, controller, services.windows)
+    private(set) lazy var library = TemplatesWindow(templates, sync, services.windows)
+    private(set) lazy var welcome = WelcomeWindow(recents, synced, controller, updates.state, services.windows)
 
-    init(engine: any EditorEngine, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
+    init(engine: any EditorEngine, services: AppServices) { (self.engine, self.services) = (engine, services) }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         controller = BookDocumentController()
         assert(NSDocumentController.shared === controller)
+        controller.ports = ports
         // Also a release build that a check started leaves the windows of the user's app alone.
-        controller.restoresBooks = BookDocumentController.isOfUser(launch, isCheck: CheckMode.isAsked, iCloud: CloudKitEntitlements.ofThisProcess()?.environment)
+        controller.restoresBooks = services.isOfUser
         // The books that were open come back with the app, unless the user chose in System Settings that windows are closed with their app.
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": controller.restoresBooks])
     }
@@ -63,7 +65,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         if withBooks { updates.awaitImport() } else { updates.importEnded(left.leftOver(books: false), retried: left.leftOver(books: false, retried: true)) }
         settings.appearance.apply()
         MainMenu.install()
-        do { pictures = try PictureLibraries.ofApp(launch, work: options.work) } catch { _ = controller.presentError(error) }
+        do { pictures = try PictureLibraries.ofApp(services.pictures, photos: services.windows.photos, work: services.options.work) } catch { _ = controller.presentError(error) }
         if let pictures {
             sentPhotos = pictures.watchSent { [weak self] sent in Task { @MainActor in self?.take(sent) } }
             Task {
@@ -71,20 +73,18 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
                 do { try await pictures.start() } catch { Logs.failed("ImageFlow cannot listen for Lightroom Classic", error) }
             }
         }
-        sync = AppSync(launch.settings, engine: engine, locations: launch.locations, pictures: pictures) { [unowned self] in templates }
+        sync = AppSync(launch.settings, engine: engine, locations: launch.locations, pictures: pictures, timing: services.syncTiming, compiled: services.caches.compiledTemplates) { [unowned self] in templates }
         sync.start()
         // The status bars of the windows read it.
         agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
-        let (work, areCopies) = (options.work, launch.copies != nil), support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let drafts = { @MainActor in
-            // A copy that goes with the app keeps its backups beside itself.
-            let own = work.appendingPathComponent("documents", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
-            return BookDrafts(folder: InlineDraftStore.folder(environment: CheckMode.environment, work: own, support: support, bundleIdentifier: Bundle.main.bundleIdentifier, inPlace: !areCopies))
-        }
-        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: areCopies, pictures: pictures, sync: sync, recents: recents, drafts: drafts))
-        controller.listsInSystem = BookDocumentController.isOfUser(launch, isCheck: BookJobs.automated, iCloud: CloudKitEntitlements.ofThisProcess()?.environment)
+        let work = services.options.work, kept = services.drafts
+        // The backups of a copy that goes with the app would never be offered again: they go with it.
+        let drafts = { @MainActor in BookDrafts(folder: kept ?? work.appendingPathComponent("documents/" + UUID().uuidString + "/inline-drafts", isDirectory: true)) }
+        controller.start(DocumentSetup(engine: engine, work: work, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, windows: services.windows, caches: services.caches,
+                                       changesPages: services.changesPages, recents: recents, drafts: drafts))
+        controller.listsInSystem = services.isOfUser
         controller.onShow = { [weak self] in self?.welcome.close() }
-        RecentsMenu.shared.recents = recents
+        (RecentsMenu.shared.recents, RecentsMenu.shared.ports) = (recents, ports)
         // macOS has asked before this for the books that were open, and `isOpening` counts them. If none of them opens, Welcome comes when macOS has the last answer.
         if launch.books.isEmpty, !controller.isOpening { showWelcome(nil) }
         NotificationCenter.default.addObserver(self, selector: #selector(windowsRestored), name: NSApplication.didFinishRestoringWindowsNotification, object: nil)
@@ -98,28 +98,28 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         agents.start()
         updates.start()
         #if !IMAGEFLOW_RELEASE
-        testControl = DocumentTestControl(controller)
+        if services.record != nil { testControl = DocumentTestControl(controller) }
         #endif
     }
 
     /// Photos that the user sent from Lightroom Classic go into the book in front; without one the user chooses it.
     func take(_ sent: LightroomSent) {
         guard !controller.isQuitting else { return }
-        if !BookJobs.automated { NSApp.activate() }
+        ports.activate()
         if let book = controller.frontBook?.book {
             book.bookWindow.makeKeyAndOrderFront(nil)
-            return book.take(sent: sent)
+            return book.assetOperations.take(sent: sent)
         }
         let alert = NSAlert()
         alert.messageText = "Open a book for \(sent.photos.count == 1 ? "one photo" : "\(sent.photos.count) photos") from Lightroom Classic"
         alert.informativeText = "No book is open. Choose the book to add them to."
         alert.addButton(withTitle: "Open Book…")
         alert.addButton(withTitle: "Cancel")
-        guard !BookJobs.automated, alert.runModal() == .alertFirstButtonReturn else { return }
+        guard ports.isAttended, alert.runModal() == .alertFirstButtonReturn else { return }
         controller.beginOpenPanel { [weak self] urls in
             guard let self, let url = urls?.first else { return }
             controller.openDocument(withContentsOf: url, display: true) { [weak self] document, _, error in
-                if let error { _ = self?.controller.presentError(error) } else if let book = (document as? BookDocument)?.book { book.take(sent: sent) }
+                if let error { _ = self?.controller.presentError(error) } else if let book = (document as? BookDocument)?.book { book.assetOperations.take(sent: sent) }
             }
         }
     }
@@ -140,7 +140,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         showSettings(.general)
         updates.check()
     }
-    @objc func showSyncLog(_ sender: Any?) { Logs.showSync() }
+    @objc func showSyncLog(_ sender: Any?) { Logs.showSync(ports) }
 
     @objc func newBook(_ sender: Any?) { newBooks.open() }
     @objc func showWelcome(_ sender: Any?) { welcome.showWindow(sender) }
@@ -156,8 +156,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     @objc func showSyncedBooks(_ sender: Any?) { syncedBooks.showWindow(sender) }
 
     /// Fallback Undo/Redo for non-document windows (Settings, Welcome, Templates, sheets) when no book window is key/main.
-    @objc func undoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.undo, sender) }
-    @objc func redoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.redo, sender) }
+    @objc func undoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.undo, sender, ports) }
+    @objc func redoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.redo, sender, ports) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(checkForUpdates(_:)) { item.title = updates.state.isReady ? UpdatesState.Command.restart.rawValue : "Check for Updates…" }
@@ -254,6 +254,6 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         engine.stop()
         Logs.launch("quit")
         Logs.finish()
-        if options.isOwnWork { try? FileManager.default.removeItem(at: options.work) }
+        if services.options.isOwnWork { try? FileManager.default.removeItem(at: services.options.work) }
     }
 }

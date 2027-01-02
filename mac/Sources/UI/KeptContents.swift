@@ -37,7 +37,7 @@ public final class KeptContents {
     /// The thumbnail file of each row, where it has one.
     public private(set) var thumbnailPaths: [String?] = []
 
-    public init(_ preference: String) { fold = PanelFold(preference) }
+    public init(_ preference: String, in preferences: PanelPreferences = PanelPreferences()) { fold = PanelFold(preference, in: preferences) }
 
     public func apply(title next: String, rows nextRows: [KeptContentRow]) {
         if title != next { title = next }

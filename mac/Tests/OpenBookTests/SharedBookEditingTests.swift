@@ -18,18 +18,20 @@ final class SharedBookEditingTests: OpenBookTestCase {
 
         init(_ editing: BookEditing) async throws {
             self.editing = editing
-            var book = BookObserver()
-            book.onChange = { [weak self] _, sheets, concernsSources in
-                guard let self else { return }
-                scopes.append(workspace.refreshScope(for: sheets, concernsSources: concernsSources))
-            }
-            book.onRefusal = { [weak self] in self?.refusals.append($0) }
-            book.willEdit = { [weak self] _ in self?.steps += 1 }
+            var book = BookParticipant()
             book.settlePage = { [weak self] in
                 self?.settlings += 1
                 return self?.problem
             }
-            token = editing.observe(book)
+            token = editing.observe(as: book) { [weak self] in
+                guard let self else { return }
+                switch $0 {
+                case .changed(_, let sheets, let concernsSources): scopes.append(workspace.refreshScope(for: sheets, concernsSources: concernsSources))
+                case .refused(let words): refusals.append(words)
+                case .willEdit: steps += 1
+                default: break
+                }
+            }
             try await list()
         }
         /// As a window lists the sheets of the newest book.

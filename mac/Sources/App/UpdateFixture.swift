@@ -32,7 +32,7 @@ struct UpdateFixture: Decodable {
             MainActor.assumeIsolated {
                 let press = URL(fileURLWithPath: self.state + ".press")
                 if let title = try? String(contentsOf: press, encoding: .utf8), state.press(title) { try? FileManager.default.removeItem(at: press) }
-                let now: [String: Any] = ["process": Int(getpid()), "version": SettingsWindow.version, "bundle": Bundle.main.bundlePath, "update": "\(state.phase)", "userData": documentLaunch.userData.path,
+                let now: [String: Any] = ["process": Int(getpid()), "version": SettingsWindow.version, "bundle": Bundle.main.bundlePath, "update": "\(state.phase)", "userData": (NSApp.delegate as? DocumentAppDelegate)?.services.launch.userData.path ?? "",
                                           "books": NSDocumentController.shared.documents.compactMap { $0.fileURL?.path }]
                 try? JSONSerialization.data(withJSONObject: now).write(to: URL(fileURLWithPath: self.state), options: .atomic)
             }

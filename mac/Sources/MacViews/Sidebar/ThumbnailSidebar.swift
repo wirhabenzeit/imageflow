@@ -10,8 +10,8 @@ public final class ThumbnailSidebar: NSHostingView<SidebarView> {
     public var onDragging: ((Bool) -> Void)?
     private var dragKeys: Any?
 
-    public init(frame: NSRect, workspace: BookWorkspace? = nil) {
-        model = SidebarModel(workspace: workspace)
+    public init(frame: NSRect, workspace: BookWorkspace? = nil, preferences: PanelPreferences = PanelPreferences()) {
+        model = SidebarModel(workspace: workspace, preferences: preferences)
         super.init(rootView: SidebarView(model))
         self.frame = frame
         sizingOptions = []

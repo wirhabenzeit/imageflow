@@ -24,8 +24,6 @@ class DocumentAppTestCase: AppTestCase {
         // One that was moved has been unlocked where it is now.
         for folder in locked where FileManager.default.fileExists(atPath: folder.path) { try lock(folder, false) }
         for document in controller.books { try await letGo(document) }
-        UnsavedSheet.place = nil
-        BookDocument.placeOfDuplicate = nil
         XCTAssertEqual(AppKitRefusals.all, refusals, "AppKit wanted to do something with a book by itself")
         try await super.tearDown()
     }
@@ -290,14 +288,12 @@ final class DocumentLifecycleAppTests: DocumentAppTestCase {
 
     func testADuplicateHasTheLastEditAndIsABookOfItsOwn() async throws {
         let folder = try starterBook(), (document, book) = try await open(folder), copy = self.folder.appendingPathComponent("Second.imageflow")
-        // The panel of this command asks no port: checks answer it here.
-        BookDocument.placeOfDuplicate = nil
         try menus(book.bookWindow).choose("File", "Duplicate…")
         try await wait(for: "it is cancelled") { !document.isDuplicating }
         XCTAssertEqual(controller.books.count, 1)
 
         try await append("for both", document)
-        BookDocument.placeOfDuplicate = (copy, true)
+        record.places[.duplicateBook] = copy
         try menus(book.bookWindow).choose("File", "Duplicate…")
         try await wait(for: "the copy is open, and its window, which comes after it") { controller.books.contains { $0.fileURL?.path == copy.path && $0.book != nil } }
         let second = try await ready(XCTUnwrap(controller.books.first { $0.fileURL?.path == copy.path })).document
@@ -418,7 +414,7 @@ final class DocumentLifecycleAppTests: DocumentAppTestCase {
         }.value
         try await wait(for: "the book is missing") { if case .missing? = document.problem { window.isDocumentEdited } else { false } }
         window.performClose(nil)
-        UnsavedSheet.place = rescued
+        record.places[.unsavedCopy] = rescued
         try await press("Save a Copy…", window)
         // The photos are gone with the folder, which is said.
         try await press("OK", window)
@@ -460,10 +456,10 @@ final class DocumentLifecycleAppTests: DocumentAppTestCase {
         try await append("edit for the copy", document)
         try await failing(document)
         window.performClose(nil)
-        UnsavedSheet.place = taken
+        record.places[.unsavedCopy] = taken
         try await press("Save a Copy…", window)
         try await wait(for: "the reason why not") { texts(window).contains { $0.hasPrefix("The copy of") } }
-        UnsavedSheet.place = copy
+        record.places[.unsavedCopy] = copy
         try await press("Save a Copy…", window)
         try await gone(document)
         XCTAssertTrue(try title(copy).hasSuffix("edit for the copy"))

@@ -16,25 +16,21 @@ final class AppTemplates {
     /// nil until they have been read for the first time.
     private(set) var templates: [LibraryTemplate]?
     private var listeners: [() -> Void] = []
-    private let engine: any EditorEngine
+    private let engine: any EditorEngine, caches: AppCaches
     private var reading = OneByOne(), drawing = OneByOne()
     /// The templates, by their hashes and the sites they could reach, that a picture was tried of.
     private var tried: Set<[String]> = []
 
     private static let resources = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
 
-    init(_ settings: URL, engine: any EditorEngine) {
-        self.engine = engine
+    /// `trash`: moves a template to the Trash.
+    init(_ settings: URL, engine: any EditorEngine, caches: AppCaches, trash: @escaping @Sendable (URL) throws -> Void) {
+        (self.engine, self.caches) = (engine, caches)
         trust = LibraryTrust(file: settings.appendingPathComponent("template-trust.json"))
-        let host = engine.makeDeclarationPages(), origins = engine.origins, isCheck = BookJobs.automated, trash = settings.appendingPathComponent("Trash", isDirectory: true)
-        library = TemplateLibrary(root: settings.appendingPathComponent("Templates", isDirectory: true), builtIns: Self.builtIns(), caches: PreviewCache.folder("template-library", ofTests: "template-library"),
-                                  version: Self.reader, sdk: .inApp(), trash: { folder in
-            guard isCheck else { return try FileManager.default.trashItem(at: folder, resultingItemURL: nil) }
-            // Not the user's.
-            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-            try FileManager.default.moveItem(at: folder, to: trash.appendingPathComponent(folder.lastPathComponent + "-" + UUID().uuidString))
-        }, probe: { template in
-            try await TemplatePages.probe(template, in: host, origins: origins, compiler: EsbuildTemplateCompiler.inApp(), bundles: AppSync.compiledTemplates())
+        let host = engine.makeDeclarationPages(), origins = engine.origins, compiled = caches.compiledTemplates
+        library = TemplateLibrary(root: settings.appendingPathComponent("Templates", isDirectory: true), builtIns: Self.builtIns(), caches: caches.folder("template-library"),
+                                  version: Self.reader, sdk: .inApp(), trash: trash, probe: { template in
+            try await TemplatePages.probe(template, in: host, origins: origins, compiler: EsbuildTemplateCompiler.inApp(), bundles: compiled)
         })
         Task { [weak self, library] in await library.onChange { Task { @MainActor in self?.look() } } }
     }
@@ -105,7 +101,7 @@ final class AppTemplates {
         let place = folder.appendingPathComponent("Template.imageflow", isDirectory: true), locations = BookLocations(books: folder.appendingPathComponent("state", isDirectory: true))
         let start = try await library.book(from: template.id, hash: template.hash, title: template.label, withOpeningSpreads: true)
         try await NewBook(documents: start.documents, files: start.files).write(to: place, locations: locations)
-        let compiled = try await TemplatePages.compiled(start.source, compiler: EsbuildTemplateCompiler.inApp(), bundles: AppSync.compiledTemplates())
+        let compiled = try await TemplatePages.compiled(start.source, compiler: EsbuildTemplateCompiler.inApp(), bundles: caches.compiledTemplates)
         guard let drawn = await offMain({ PageTemplate(file: compiled) }) else { return nil }
         let parts = BookParts(engine), session = try await BookSession.open(place, locations: locations, rules: parts.rules, outsideChanges: .watched, access: .readOnly)
         let book = await session.current.snapshot

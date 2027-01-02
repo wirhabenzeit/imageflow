@@ -16,6 +16,8 @@ final class BookDocumentController: NSDocumentController {
     typealias Completion = (NSDocument?, Bool, Error?) -> Void
 
     private(set) var setup: DocumentSetup?
+    /// Set as soon as it is made: macOS may ask it for books before the app is ready.
+    var ports: AppPorts!
     /// A window of a book came up.
     var onShow: () -> Void = {}
     /// Books whose title is being changed without a window.
@@ -129,7 +131,7 @@ final class BookDocumentController: NSDocumentController {
         guard retitling[folder] == nil, !opens.folders.contains(folder) else { throw BookError.busy }
         let work = Task {
             let (session, parts, opening) = try await read(folder, setup, false)
-            let editing = BookEditing(session, parts, isCopy: setup.areCopies, pictures: nil, facts: nil)
+            let editing = BookEditing(session, parts, isCopy: setup.areCopies, pictures: nil, photos: nil, caches: setup.caches, facts: nil)
             var problem: (any Error)?
             if await editing.retitle(title) { do { _ = try await session.save(within: setup.patience) } catch { problem = error } } else { problem = EditorError(editing.refusals.words) }
             editing.end()
@@ -152,7 +154,7 @@ final class BookDocumentController: NSDocumentController {
         while true {
             do {
                 guard next == .copy else { return try await open(folder, setup, finishingSyncHere: next == .finishHere) }
-                guard let place = await SyncRepairAlert.place(for: folder) else { throw CocoaError(.userCancelled) }
+                guard let place = await SyncRepairAlert.place(for: folder, ports) else { throw CocoaError(.userCancelled) }
                 let asides = try await BookSession.copyUnfinished(folder, to: place, locations: setup.locations(folder))
                 if let news = SyncQuestion.copied(place, asides: asides) { _ = await SyncRepairAlert.ask(news) }
                 return try await open(place, setup)
@@ -192,7 +194,7 @@ final class BookDocumentController: NSDocumentController {
         opened.removeAll { $0.session == nil }
         // One whose document is gone, but that still has edits to save.
         if let open = await BookSession.session(at: folder), let parts = opened.first(where: { $0.session === open })?.parts { return (open, parts) }
-        let parts = BookParts(setup.engine), locations = setup.locations(folder), session: BookSession
+        let parts = BookParts(setup.engine, changing: setup.changesPages), locations = setup.locations(folder), session: BookSession
         do { session = try await BookSession.open(folder, locations: locations, rules: parts.rules, outsideChanges: .watched, finishingSyncHere: finishingSyncHere) } catch BookError.notWritable {
             // On a disk or in a folder that takes no changes: it can still be read and exported.
             session = try await BookSession.open(folder, locations: locations, rules: parts.rules, outsideChanges: .watched, access: .readOnly)
@@ -213,17 +215,17 @@ final class BookDocumentController: NSDocumentController {
     override func noteNewRecentDocumentURL(_ url: URL) { if listsInSystem { super.noteNewRecentDocumentURL(url) } }
     func clearSystemRecents() { if listsInSystem { clearRecentDocuments(nil) } }
 
-    /// Nobody answers in a check.
+    /// Nobody answers where nobody is (`AppPorts.isAttended`).
     override func presentError(_ error: Error) -> Bool {
         Logs.app("told the user: " + LogFile.words(of: error))
-        if !BookJobs.automated, case BookError.newerFormat = error {
+        if ports.isAttended, case BookError.newerFormat = error {
             let alert = NSAlert(error: error)
             alert.addButton(withTitle: "Check for Updates…")
             alert.addButton(withTitle: "Cancel")
             if alert.runModal() == .alertFirstButtonReturn { NSApp.sendAction(#selector(DocumentAppDelegate.checkForUpdates(_:)), to: nil, from: nil) }
             return false
         }
-        guard BookJobs.automated else { return super.presentError(error) }
+        guard !ports.isAttended else { return super.presentError(error) }
         fputs(error.localizedDescription + "\n", stderr)
         return false
     }
@@ -356,7 +358,7 @@ final class BookDocumentController: NSDocumentController {
         }, settle: { givenUp in
             await settle(self.books.filter { document in !givenUp.contains { $0 === document.session } })
         }, asking: { session in
-            self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: folders[ObjectIdentifier(session)]!)
+            self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: folders[ObjectIdentifier(session)]!, ports)
         })
         if quits {
             // What was typed and given up, which the next launch offers. Nothing of the app runs after this.
@@ -376,13 +378,8 @@ enum SyncRepairAlert {
         return response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     }
     /// Where the copy goes, which is a book of its own.
-    static func place(for folder: URL) async -> URL? {
-        if BookJobs.automated { return UnsavedSheet.place }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = folder.deletingPathExtension().lastPathComponent + " copy"
-        if let type = UTType(BookDocument.type) { panel.allowedContentTypes = [type] }
-        let response = await withCheckedContinuation { answer in onRunLoop { answer.resume(returning: panel.runModal()) } }
-        return response == .OK ? panel.url : nil
+    static func place(for folder: URL, _ ports: AppPorts) async -> URL? {
+        await ports.place(.init(purpose: .unsavedCopy, name: folder.deletingPathExtension().lastPathComponent + " copy", types: [UTType(BookDocument.type)].compactMap(\.self)), on: nil)
     }
 }
 extension SyncQuestion {

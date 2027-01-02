@@ -31,7 +31,7 @@ public final class WebEditorPage: NSObject {
     private var document = 1
 
     /// `answer`: what the page and its frames get, from `imageflow-editor:` and `imageflow-render:`. `make`: the platform's kind of web view.
-    public init(url: String, frames: String?, sites: ReachableSites?, channel: PageChannel, answer: @escaping @Sendable (_ url: String, _ upload: HiddenPageUpload?) async -> HiddenPageResponse?,
+    public init(url: String, frames: String?, sites: ReachableSites?, channel: PageChannel, isInspectable: Bool = false, answer: @escaping @Sendable (_ url: String, _ upload: HiddenPageUpload?) async -> HiddenPageResponse?,
                 make: (WKWebViewConfiguration) -> WKWebView) {
         (self.channel, page, rule) = (channel, URL(string: url), NavigationRule(page: url, frames: frames))
         let configuration = WebPages.configuration(WebSchemes(answer)), content = configuration.userContentController
@@ -71,7 +71,7 @@ public final class WebEditorPage: NSObject {
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsLinkPreview = false
-        web.isInspectable = !CheckMode.isRelease
+        web.isInspectable = isInspectable
         gate = WebGate(content) { sites?.all ?? [] }
         sites?.follow { [weak self] in
             guard let self, !self.isClosed else { return false }

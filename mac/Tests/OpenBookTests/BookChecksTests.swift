@@ -54,10 +54,10 @@ final class BookChecksTests: OpenBookTestCase {
         var hasInput = false
         @ObservationIgnored private(set) var token: ObservationToken!
         init(_ editing: BookEditing) {
-            var book = BookObserver()
+            var book = BookParticipant()
             book.work = { [weak self] in self?.work ?? WindowWork() }
             book.hasInput = { [weak self] in self?.hasInput == true }
-            token = editing.observe(book)
+            token = editing.observe(as: book) { _ in }
         }
         func close() { token.cancel() }
     }

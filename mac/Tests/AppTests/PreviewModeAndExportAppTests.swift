@@ -243,7 +243,7 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         jobs.runCheck()
         try await wait(for: "the Book check", within: 120) { book.editing.checks.report != nil && !book.editing.checks.checking && book.editing.checks.findings.contains { $0.code == "source-unavailable" } }
         try await drawn(book)
-        jobs.asksInChecks = true
+        jobs.asksAboutProblems = true
         jobs.export(to: file)
         try await wait(for: "the question", within: 180) { jobs.question.state != nil && book.bookWindow.attachedSheet != nil }
         return (book, try XCTUnwrap(jobs.question.state))

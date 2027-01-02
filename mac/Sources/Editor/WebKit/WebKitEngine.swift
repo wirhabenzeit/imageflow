@@ -18,6 +18,12 @@ final class WebKitEngine: EditorEngine {
     let name = "WebKit " + (Bundle(for: WKWebView.self).object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
     let origins = PageOrigins.app
     private let chromium = CEFEngine()
+    /// The Web Inspector of Safari may look into the pages of a development build.
+    #if IMAGEFLOW_RELEASE
+    private static let isInspectable = false
+    #else
+    private static let isInspectable = true
+    #endif
 
     /// What Chromium needs of `NSApplication` has to be there before that is first used. The rest starts when it is needed.
     func start() throws { chromium.prepare() }
@@ -27,10 +33,10 @@ final class WebKitEngine: EditorEngine {
     func makePreviewPages() -> HiddenPageHost? { WebHiddenPages(on: WebStage()) }
 
     func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel, server: EditorAnswer?) -> NSView? {
-        WebSheetView(frame: frame, url: url, frames: renderURL, sites: sites, channel: channel, answer: server ?? { _, _ in nil })
+        WebSheetView(frame: frame, url: url, frames: renderURL, sites: sites, channel: channel, isInspectable: Self.isInspectable, answer: server ?? { _, _ in nil })
     }
     func makePresentationView(frame: NSRect, url: String, renderURL: String, sites: ReachableSites, channel: PageChannel, server: @escaping EditorAnswer) -> NSView? {
-        let view = WebSheetView(frame: frame, url: url, frames: renderURL, sites: sites, channel: channel, answer: server)
+        let view = WebSheetView(frame: frame, url: url, frames: renderURL, sites: sites, channel: channel, isInspectable: Self.isInspectable, answer: server)
         view.fillsWindow = true
         return view
     }

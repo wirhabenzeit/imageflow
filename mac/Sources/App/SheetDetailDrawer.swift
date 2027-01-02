@@ -4,7 +4,7 @@ import ImageFlowOpenBook
 import ImageFlowUI
 
 /// Keeps the sheets sharp that are zoomed in on and are not the live one, which is sharp by itself: a scroll selects nothing, so any sheet can be the one
-/// that is looked at. Their previews are `PreviewCache.width` pixels wide. What is in view of them is drawn as large as it is shown, one sheet after
+/// that is looked at. Their previews are `PreviewCache.fullWidth` pixels wide. What is in view of them is drawn as large as it is shown, one sheet after
 /// another in hidden pages, and laid over the preview (`SheetDetail`).
 ///
 /// A page takes up to a second to begin and to show a sheet with a map, but some hundredths of one to paint another part of it: the parts follow a scroll.

@@ -2,40 +2,70 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
-import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPictures
 import ImageFlowUI
+import Observation
 
 /// What the asset strip shows of a book that the app edits itself, from the book, its pictures and its files. No service is asked.
-@MainActor
-final class StripAssets {
-    /// `state` has changed for another reason than an edit: a picture came or went, a linked file, a thumbnail.
-    var onChange: (() -> Void)?
-    /// How long to wait for more of what `onChange` tells of: while previews come, each brings a change.
-    var pause: TimeInterval { pictures?.progress == nil ? 0.3 : 1 }
+///
+/// It is read again a moment after something of it has changed (`outdate`), one reading at a time, and whoever shows assets follows `latest`: the strip, Manage Assets and the Inspector.
+@MainActor @Observable
+public final class StripAssets {
+    /// The assets as they were read last; nil until they were, or where the book cannot be read as one.
+    public internal(set) var latest: AssetState?
 
-    private let queue: EditQueue
-    private let pictures: DocumentPictures?
-    private var excerpts = Excerpts()
+    @ObservationIgnored private let queue: EditQueue
+    @ObservationIgnored private let pictures: DocumentPictures?
+    @ObservationIgnored private var excerpts = Excerpts()
+    /// A reading that waits for more changes, the one that is under way, and whether something changed since it began.
+    @ObservationIgnored private var due: Task<Void, Never>?
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var isOutdated = false
+    @ObservationIgnored private var hasEnded = false
 
-    init(_ queue: EditQueue, _ pictures: DocumentPictures?) {
+    public init(_ queue: EditQueue, _ pictures: DocumentPictures?) {
         (self.queue, self.pictures) = (queue, pictures)
         var observer = PicturesObserver()
-        observer.onStripChange = { [weak self] in self?.onChange?() }
+        observer.onStripChange = { [weak self] in self?.outdate() }
         observation = pictures?.observe(observer)
     }
-    private var observation: ObservationToken?
+    @ObservationIgnored private var observation: ObservationToken?
     /// The window goes.
-    func end() {
+    public func end() {
+        hasEnded = true
         observation?.cancel()
-        onChange = nil
+        due?.cancel()
+        reading?.cancel()
     }
-    /// The template's layouts or page numbers are others.
-    func templateChanged() { onChange?() }
+
+    /// The book, its template, a picture, a linked file or a thumbnail is another one. It is read again once no more has come for a moment: while previews come, each brings a change.
+    public func outdate() {
+        // One that waits already takes this in. Put off each time, it would never come while pictures arrive.
+        guard due == nil, !hasEnded else { return }
+        let pause = Duration.milliseconds(pictures?.progress == nil ? 300 : 1000)
+        due = Task { [weak self] in
+            guard (try? await Task.sleep(for: pause)) != nil, let self else { return }
+            due = nil
+            read()
+        }
+    }
+    /// Reads it now. One at a time: if one is under way another one follows, which knows more.
+    public func read() {
+        guard !hasEnded else { return }
+        guard reading == nil else { return isOutdated = true }
+        isOutdated = false
+        reading = Task { [weak self] in
+            let state = await self?.state()
+            guard let self, !Task.isCancelled else { return }
+            reading = nil
+            if let state, state != latest { latest = state }
+            if isOutdated { outdate() }
+        }
+    }
 
     /// The book with all edits so far. nil when it cannot be read as one.
-    func state() async -> AssetState? {
+    private func state() async -> AssetState? {
         guard let (sources, book) = try? await queue.sources() else { return nil }
         let details = await pictures?.details() ?? [:], linked = await pictures?.linked() ?? [:]
         let before = excerpts
@@ -45,10 +75,10 @@ final class StripAssets {
         return state
     }
     /// What `state` had to read for its last answer.
-    private var known: (sources: BookSources, details: [String: PictureDetails], state: AssetState)?
+    @ObservationIgnored private var known: (sources: BookSources, details: [String: PictureDetails], state: AssetState)?
 
     /// An asset of the last `state`, as the Inspector shows it; nil if it is gone.
-    func inspected(_ key: AssetKey) async -> (item: AssetItem, details: AssetInspectorModel.Details)? {
+    public func inspected(_ key: AssetKey) async -> (item: AssetItem, details: AssetInspectorModel.Details)? {
         guard let known, let item = known.state[key] else { return nil }
         switch key.kind {
         case .photo:

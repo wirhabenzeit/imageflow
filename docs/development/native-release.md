@@ -21,7 +21,7 @@ node mac/checks/release.mjs          # launches copies with an ID of their own u
 | Version | that of `package.json` | the same |
 | Build number (`CFBundleVersion`) | 1 | from the version: `major.minor.(patch × 1000 + n)`, n being N of `-beta.N`, and 999 for a final version. 1.1.0-beta.7 is 1.1.7, 1.1.0 is 1.1.999, 1.1.1-beta.1 is 1.1.1001. Other prereleases, which are never published, have 0 |
 | `.imageflow` books and templates | imported types, `Alternate` | exported types, `Owner`, with the document icons of the Electron app |
-| Commands of checks, the stand-in for Photos, `IMAGEFLOW_…` variables, `--work`, `--settings`, `--state`, `--copies`, Chromium's switches | yes | not compiled in, or without effect (`CheckMode.swift`). `--user-data` and `--book` remain |
+| Commands of checks, the stand-in for Photos, `IMAGEFLOW_…` variables, `--work`, `--settings`, `--state`, `--copies`, Chromium's switches | yes | not compiled in, or without effect (`AppRun.swift`, `AppServices+Checks.swift`). `--user-data` and `--book` remain |
 
 The ID and the versions are build settings of Xcode (`mac/Config`, with `Version.xcconfig` generated from `package.json` by `scripts/generate-version.mjs`); `mac/identity.mjs` holds the build to them and writes the rest: the documents, the icons, the key of the updates, and the property lists of the helpers, whole and in one step. In Xcode, **Release** is the release build and **Profile** an optimized development build.
 

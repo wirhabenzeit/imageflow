@@ -1,17 +1,18 @@
 import AppKit
+import ImageFlowConcurrency
 import ImageFlowMacViews
 import ImageFlowUI
 import QuartzCore
 
 /// How the sidebar, the assets and the Inspector open, close and change their mode: alike, with the time and curve that the system's
-/// own Inspector takes. Nothing moves in a window that nobody sees, with Reduce Motion, or in the checks, which read the
-/// layout right after a change.
+/// own Inspector takes. Nothing moves in a window that nobody sees or
+/// with Reduce Motion (`AppPorts.isAttended`: a check reads the layout right after a change).
 @MainActor
 enum PanelMotion {
     static let duration: TimeInterval = 0.25
 
     static func isOn(in window: NSWindow?) -> Bool {
-        window?.occlusionState.contains(.visible) == true && !BookJobs.automated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        window?.occlusionState.contains(.visible) == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 }
 
@@ -21,6 +22,8 @@ final class SidePane {
     let widths: ClosedRange<CGFloat>
     private let isLeading: Bool
     private let workspace: BookWorkspace
+    /// Whether it may move as it opens and closes.
+    private let slides: Bool
     private let usual: CGFloat
     private weak var contentView: NSView?
     weak var splitItem: NSSplitViewItem?
@@ -52,8 +55,9 @@ final class SidePane {
     var onLayout: (() -> Void)?
     var onSettled: (() -> Void)?
 
-    init(in workspace: BookWorkspace, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
+    init(in workspace: BookWorkspace, slides: Bool, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
         self.workspace = workspace
+        self.slides = slides
         self.contentView = content
         self.isLeading = isLeading
         self.widths = widths
@@ -85,7 +89,7 @@ final class SidePane {
         mode = next
         onLayout?()
 
-        let allowAnimation = animated && PanelMotion.isOn(in: contentView?.window)
+        let allowAnimation = animated && slides && PanelMotion.isOn(in: contentView?.window)
         applyToSplitView(next, animated: allowAnimation, generation: generation)
 
         if isOther { onMode?(next) }
@@ -230,6 +234,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
     var onDrag: (() -> Void)?
     /// Keeps the items of the toolbar as `BookChromeState` has them.
     private var items: Follower?
+    /// What Undo and Redo would do is shown.
+    private var history: Follower?
     /// Tracks window size so split-view resizes caused by narrowing/widening the window do not
     /// overwrite the pane widths that the user chose.
     private var lastWindowSize: NSSize = .zero
@@ -243,8 +249,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
         self.inspectorContent = pane
         self.statusBarContent = statusBar
 
-        self.sidebar = SidePane(in: book.workspace, content: list, isLeading: true, widths: 180...340, usual: 220)
-        self.inspector = SidePane(in: book.workspace, content: pane, isLeading: false, widths: 240...360, usual: 280)
+        self.sidebar = SidePane(in: book.workspace, slides: book.ports.isAttended, content: list, isLeading: true, widths: 180...340, usual: 220)
+        self.inspector = SidePane(in: book.workspace, slides: book.ports.isAttended, content: pane, isLeading: false, widths: 240...360, usual: 280)
 
         let setupDrop: (FileDropView) -> Void = { [weak book] dropView in
             dropView.assets = { [weak book] in book?.assets }
@@ -356,11 +362,14 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
         // A button that is moved is a new one, which has no tooltip yet.
         placeSidebarButton()
         items = Follower { [weak self] in self?.showItems() }
-        historyChanged()
+        history = Follower { [weak self] in self?.refreshHistory() }
     }
 
     /// The window goes.
-    func end() { items?.end() }
+    func end() {
+        items?.end()
+        history?.end()
+    }
 
     // MARK: - Resize handling
 
@@ -560,19 +569,8 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
 
     // MARK: - State
 
-    /// `refreshHistory` is on its way.
-    private var historyDue = false
-
-    /// Undo or Redo may be about something else, or have another step. They are read once, after everything that changes with it: typing tells of itself several times a letter.
-    @objc func historyChanged() {
-        guard !historyDue else { return }
-        historyDue = true
-        DispatchQueue.main.async { [weak self, weak book] in
-            guard let self, book != nil else { return }
-            self.historyDue = false
-            self.refreshHistory()
-        }
-    }
+    /// Undo or Redo may be about something else than before, a text or another window, which only AppKit tells (`UndoRouting.changes`). What they are of the book is followed.
+    @objc func historyChanged() { history?.again() }
     /// As the Edit menu has them.
     private func refreshHistory() {
         let chrome = book.chrome, target = UndoRouting.resolve(in: book.bookWindow)

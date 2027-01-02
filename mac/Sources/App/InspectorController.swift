@@ -2,10 +2,12 @@ import AppKit
 import ImageFlowAppSupport
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
+import ImageFlowPanels
 import ImageFlowUI
 
 /// The inspector pane at the window's right edge, and the edits it makes: page-layout switches and parameter
@@ -35,11 +37,6 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private var inspectorState: InspectorForm?
     /// The photo whose crop editor is open, as the editor publishes it on the edit bar. The workspace has it.
     private var photoSelection: BookWorkspace.Photo? { book.workspace.selectedPhoto }
-    private func select(photo: BookWorkspace.Photo?) {
-        book.workspace.select(photo: photo)
-        // With a photo the Inspector is read for it all the same (`updateEditBarState`).
-        if photo == nil { book.readUnsettledPanels() }
-    }
     private var selectedPhotoState: InspectorForm?
     /// Whether the selected-photo section is active (a crop editor is open on the canvas).
     var selectionActive: Bool { photoSelection != nil }
@@ -55,7 +52,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     init(_ book: BookWindowController) {
         self.book = book
-        sections = InspectorSections(workspace: book.workspace)
+        sections = InspectorSections(workspace: book.workspace, preferences: book.services.preferences)
         kept = InspectorKept(book, sections)
         asset = InspectorAsset(book, sections)
         pane = InspectorPane(sections)
@@ -183,7 +180,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         guard tilesAreDue || isCurrentLayoutDue else { return }
         tilesAreDue = false
         // Asked again: the address of the batch is of the book as it was then.
-        book.refreshLayouts()
+        book.workspace.outdate([.layouts])
     }
 
     /// Applies a parameter state reply for the requested sheet: values and visibility refresh in place, and the controls
@@ -232,24 +229,17 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         // The workspace lets go of a photo by itself when its sheet is gone.
         guard next != photoSelection || next == nil && selectedPhotoState != nil else { return }
         sections.photo.commitPending()
-        select(photo: next)
+        book.workspace.select(photo: next)
         selectedPhotoState = nil
         sections.photo.apply(nil)
-        guard let next else { return }
-        pane.scroll(to: 0)
-        book.showInspector(of: next.spread)
-    }
-
-    /// The photo that is selected, if it is on this sheet.
-    func selectedPlace(on sheet: String) -> PhotoPlace? {
-        photoSelection.flatMap { $0.spread == sheet ? PhotoPlace(page: $0.page, box: $0.box, attached: $0.attached) : nil }
+        if next != nil { pane.scroll(to: 0) }
     }
 
     /// The book has no sheet left: nothing of the last one stays to be changed.
     func showNoSheet() {
         (stateSheet, statePage, inspectorSheet, inspectorState, layoutsRevision, layoutsPreviewKey) = (nil, nil, nil, nil, nil, nil)
         tilesAreDue = false
-        select(photo: nil)
+        book.workspace.select(photo: nil)
         selectedPhotoState = nil
         layoutPicker.apply(.empty, images: nil)
         sections.parameters.apply(.empty)
@@ -261,14 +251,16 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Shows what the book has, after a choice that it did not take.
     func showBook() {
         sections.parameters.apply(sections.parameters.state, revision: sections.parameters.basis?.revision)
-        book.refreshSheetPanels()
-        book.refreshBookSettings()
+        book.workspace.outdate([.layouts, .inspector, .kept, .bookSettings])
     }
 
-    /// Rebuilds the photo picker when the asset strip's photos change.
-    func refreshPhotoChoices() {
+    /// The sections that show assets follow those of the book.
+    var followers: [Follower] {
+        [Follower(of: { [weak book] in book?.assets }) { [weak self] in if $0 != nil { self?.refreshPhotos() } },
+         Follower(of: { [weak book] in (book?.assets, book?.acceptsEdits) }) { [weak self] in if $0.0 != nil { self?.asset.refresh() } }]
+    }
+    private func refreshPhotos() {
         sections.photo.reloadPhotoChoices()
-        asset.refresh()
         sections.contents.reloadPhotos()
         kept.refresh()
     }
@@ -300,14 +292,14 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// so no marked node has to be drawn (`openEditor` of mac/web/sheet/lifecycle.ts).
     func openDocumentEditor(_ editor: DocumentEditorChoice) {
         guard let page = book.editorBridge.pageToCommand() else {
-            QuietChecks.beep()
+            book.ports.beep()
             return
         }
         // On the sheet the page shows, which may be newer than this inspector's state.
         page.send(PageAsksOpenEditor(editor: editor.id), timeout: Self.editorPatience) { [weak self] result in
             if case .success(let reply) = result, reply.opened { return }
             self?.book.report("\(editor.label) could not be opened on this sheet.")
-            QuietChecks.beep()
+            self?.book.ports.beep()
         }
     }
 
@@ -376,7 +368,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let editing = book.editing
         guard book.acceptsEdits, let revision = sections.parameters.basis?.book else { return book.refuse(Self.notTaken) }
         sections.parameters.commitPending()
-        book.begin { [self] in if await !editing.edit(operations, label: label, basedOn: revision, ifStale: .applyBeside) { book.refreshInspector() } }
+        book.begin { [self] in if await !editing.edit(operations, label: label, basedOn: revision, ifStale: .applyBeside) { book.workspace.outdate([.inspector]) } }
     }
 
     /// Why a value is not in the book when the window takes none.
@@ -411,7 +403,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             book.begin { [self] in
                 if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
                 sections.parameters.revert(target.editPath)
-                book.refreshInspector()
+                book.workspace.outdate([.inspector])
             }
         case .selectedParameter(let target, let value, _):
             let label = (selectedPhotoState?.field(target.editPath)?.label ?? target.key.text) + " updated"
@@ -421,7 +413,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
                     : await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: target, in: basis))
                 if isMade { return }
                 sections.photo.revert(target.editPath)
-                book.refreshInspector()
+                book.workspace.outdate([.inspector])
             }
         case .replacePhoto(let photo, let selection):
             let operation = EditOperation.placePhoto(photo, in: selection.box, of: spread, page: page)
@@ -429,7 +421,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             book.begin { [self] in
                 // In the place of the photo the section showed, not of one that has come since.
                 if await editing.edit([operation], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
-                book.refreshInspector()
+                book.workspace.outdate([.inspector])
             }
         }
     }

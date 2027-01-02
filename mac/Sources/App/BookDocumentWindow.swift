@@ -1,6 +1,5 @@
 import AppKit
 import ImageFlowBook
-import ImageFlowBookCore
 import ImageFlowAppSupport
 import UniformTypeIdentifiers
 
@@ -32,22 +31,11 @@ final class BookDocumentWindow: NSWindow {
     /// ⇧W, which is no key equivalent for AppKit without Command: it comes here when nothing in the window has taken it as text.
     override func keyDown(with event: NSEvent) {
         if book?.presents(event) == true { return }
-        guard CheckMode.isOn else { return super.keyDown(with: event) }
-        // A key that nothing takes beeps, and a check presses many. The last responder does that, which is the window's controller and not the window.
-        var last: NSResponder = self
-        while let next = last.nextResponder { last = next }
-        last.nextResponder = SilentEnd.shared
-        defer { last.nextResponder = nil }
         super.keyDown(with: event)
     }
-    /// The end of the responder chain while a check presses a key.
-    private final class SilentEnd: NSResponder {
-        static let shared = SilentEnd()
-        override func noResponder(for eventSelector: Selector) {}
-    }
 
-    @objc func undoBook(_ sender: Any?) { UndoRouting.resolve(in: self).perform(.undo, sender) }
-    @objc func redoBook(_ sender: Any?) { UndoRouting.resolve(in: self).perform(.redo, sender) }
+    @objc func undoBook(_ sender: Any?) { if let book { UndoRouting.resolve(in: self).perform(.undo, sender, book.ports) } }
+    @objc func redoBook(_ sender: Any?) { if let book { UndoRouting.resolve(in: self).perform(.redo, sender, book.ports) } }
 
     /// Edit › Delete without a text: the spread that is selected in the list. A text, and the page, take the command before the window.
     @objc func delete(_ sender: Any?) { book?.deleteSelectedSpread() }
@@ -64,15 +52,15 @@ final class BookDocumentWindow: NSWindow {
 @MainActor
 final class UnsavedSheet: UnsavedQuestions {
     static let buttons: [(String, UnsavedAnswer)] = [("Try Again", .tryAgain), ("Save a Copy…", .saveCopy), ("Don’t Save", .dontSave), ("Cancel", .cancel)]
-    /// Checks choose the place without the panel.
-    static var place: URL?
-
     private weak var document: BookDocument?
-    private let name: String
+    private let name: String, ports: AppPorts
 
-    init(_ document: BookDocument) { (self.document, name) = (document, document.displayName) }
+    init(_ document: BookDocument) { (self.document, name, ports) = (document, document.displayName, document.ports) }
     /// For a session that has no window any more.
-    init(folder: URL) { name = folder.deletingPathExtension().lastPathComponent }
+    init(folder: URL, _ ports: AppPorts) {
+        self.ports = ports
+        name = folder.deletingPathExtension().lastPathComponent
+    }
 
     func ask(about reason: BookError, copyProblem: Error?) async -> UnsavedAnswer {
         let alert = NSAlert()
@@ -96,16 +84,7 @@ final class UnsavedSheet: UnsavedQuestions {
     }
 
     func placeForCopy() async -> URL? {
-        if BookJobs.automated { return Self.place }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = name + " copy"
-        if let type = UTType(BookDocument.type) { panel.allowedContentTypes = [type] }
-        panel.message = "The copy is a book of its own and has all changes."
-        let response = await withCheckedContinuation { continuation in
-            guard let window = window() else { return onRunLoop { continuation.resume(returning: panel.runModal()) } }
-            panel.beginSheetModal(for: window) { continuation.resume(returning: $0) }
-        }
-        return response == .OK ? panel.url : nil
+        await ports.place(.init(purpose: .unsavedCopy, message: "The copy is a book of its own and has all changes.", name: name + " copy", types: [UTType(BookDocument.type)].compactMap(\.self)), on: window())
     }
 
     func copyLacks(_ files: [String], at url: URL) async {

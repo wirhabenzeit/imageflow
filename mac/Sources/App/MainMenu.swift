@@ -195,17 +195,17 @@ enum MainMenu {
 
     private static func makeAssetsMenu() -> NSMenu {
         let assets = NSMenu(title: "Assets")
-        add("Import…", #selector(BookWindowController.runImportPanel), "i", [.command, .shift], to: assets)
-        assets.addItem(withTitle: "Import from Photos…", action: #selector(BookWindowController.importFromPhotos), keyEquivalent: "")
-        assets.addItem(withTitle: "Import Selected from Lightroom Classic…", action: #selector(BookWindowController.importSelectedFromLightroom), keyEquivalent: "")
-        assets.addItem(withTitle: "Copy Imported Files into Book", action: #selector(BookWindowController.toggleCopiesImports), keyEquivalent: "")
+        add("Import…", #selector(AssetOperationsController.runImportPanel), "i", [.command, .shift], to: assets)
+        assets.addItem(withTitle: "Import from Photos…", action: #selector(AssetOperationsController.importFromPhotos), keyEquivalent: "")
+        assets.addItem(withTitle: "Import Selected from Lightroom Classic…", action: #selector(AssetOperationsController.importSelectedFromLightroom), keyEquivalent: "")
+        assets.addItem(withTitle: "Copy Imported Files into Book", action: #selector(AssetOperationsController.toggleCopiesImports), keyEquivalent: "")
         assets.addItem(.separator())
-        assets.addItem(withTitle: "Retry", action: #selector(BookWindowController.retrySources), keyEquivalent: "")
-        assets.addItem(withTitle: "Locate…", action: #selector(BookWindowController.locateChosenAsset), keyEquivalent: "")
-        assets.addItem(withTitle: "Locate Folder…", action: #selector(BookWindowController.locateMissingAssets), keyEquivalent: "")
+        assets.addItem(withTitle: "Retry", action: #selector(AssetOperationsController.retrySources), keyEquivalent: "")
+        assets.addItem(withTitle: "Locate…", action: #selector(AssetOperationsController.locateChosenAsset), keyEquivalent: "")
+        assets.addItem(withTitle: "Locate Folder…", action: #selector(AssetOperationsController.locateMissingAssets), keyEquivalent: "")
         assets.addItem(.separator())
-        assets.addItem(withTitle: "Copy into Book…", action: #selector(BookWindowController.copyChosenIntoBook), keyEquivalent: "")
-        assets.addItem(withTitle: "Copy All into Book…", action: #selector(BookWindowController.copyAllIntoBook), keyEquivalent: "")
+        assets.addItem(withTitle: "Copy into Book…", action: #selector(AssetOperationsController.copyChosenIntoBook), keyEquivalent: "")
+        assets.addItem(withTitle: "Copy All into Book…", action: #selector(AssetOperationsController.copyAllIntoBook), keyEquivalent: "")
         assets.addItem(.separator())
         assets.addItem(withTitle: "Manage Assets…", action: #selector(BookWindowController.manageAssets), keyEquivalent: "")
         return assets
@@ -288,33 +288,22 @@ enum MainMenu {
     }
 }
 
-/// What the app hands to other programs: pages of the site, files to show. A check only notes it (`AppPorts`).
-@MainActor
-enum Outside {
-    /// For checks: what would have been opened.
-    static var opened: [String] { AppPorts.handed }
-
-    static func note(_ what: String) { AppPorts.note(what) }
-    static func open(_ url: URL) { AppPorts.current.openOutside(.open(url)) }
-    static func show(_ file: URL) { AppPorts.current.openOutside(.show(file)) }
-}
-
 extension DocumentAppDelegate {
-    private func openSite(_ path: String) { Outside.open(URL(string: "https://imageflow.uk/" + path)!) }
+    private func openSite(_ path: String) { ports.open(URL(string: "https://imageflow.uk/" + path)!) }
     @objc func showGuide(_ sender: Any?) { openSite("guide/getting-started") }
     @objc func showShortcuts(_ sender: Any?) { openSite("guide/workspace") }
     @objc func showTemplateGuide(_ sender: Any?) { openSite("templates/") }
-    @objc func reportIssue(_ sender: Any?) { Outside.open(URL(string: "https://github.com/wirhabenzeit/imageflow/issues/new")!) }
+    @objc func reportIssue(_ sender: Any?) { ports.open(URL(string: "https://github.com/wirhabenzeit/imageflow/issues/new")!) }
     @objc func showAcknowledgements(_ sender: Any?) {
-        guard let file = Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt") else { return QuietChecks.beep() }
-        Outside.open(file)
+        guard let file = Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt") else { return ports.beep() }
+        ports.open(file)
     }
 }
 
 /// The Book menu's commands about the selected spread, which the sidebar has for its row.
 extension BookWindowController {
     @objc func runSpreadCommand(_ sender: NSMenuItem) {
-        guard let command = sender.representedObject as? SpreadCommand else { return QuietChecks.beep() }
+        guard let command = sender.representedObject as? SpreadCommand else { return ports.beep() }
         run(command)
     }
     func run(_ command: SpreadCommand) { sidebar.perform(command, on: workspace.sheets(for: command)) }

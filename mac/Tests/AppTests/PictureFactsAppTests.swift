@@ -57,7 +57,6 @@ final class PictureFactsAppTests: AppTestCase {
 
         // The strip and the Inspector have it too.
         try await wait(for: "every picture in the strip") {
-            book.showAssets()
             return book.assets?.photos.allSatisfy { $0.state == .available && $0.thumbnailPath != nil } == true
         }
         let shown = try XCTUnwrap(photo("lr2", book)), other = try XCTUnwrap(photo("inPhotos", book))
@@ -101,7 +100,7 @@ final class PictureFactsAppTests: AppTestCase {
         let outside = folder.appendingPathComponent("outside.jpg")
         try TestPicture.data("#305070", width: 1600, height: 1200).write(to: outside)
         let first = try await open(place.folder)
-        first.book.importFiles(paths: [outside.path], mode: .link)
+        first.book.assetOperations.importFiles(paths: [outside.path], mode: .link)
         await first.book.editing.whenDone()
         try await close(first.document)
         let linked = try XCTUnwrap(manifest(place.folder, "photos.json").first { self.place($0.value) == outside.lastPathComponent }?.key)
@@ -190,7 +189,6 @@ final class PictureFactsAppTests: AppTestCase {
         photos.replaceAssets([next])
         photos.emitChange([next.local])
         try await wait(for: "the caption in the strip") {
-            book.showAssets()
             return self.photo("inPhotos", book)?.photo?.caption == "After the storm"
         }
         try await wait(for: "the caption in the book") { (self.facts(place.folder)["inPhotos"]?["provided"] as? [String: Any])?["caption"] as? String == "After the storm" }
@@ -261,13 +259,12 @@ private extension PictureFactsAppTests {
     func photo(_ id: String, _ book: BookWindowController) -> AssetItem? { book.assets?[AssetKey(.photo, id)] }
     func state(_ id: String, _ wanted: PictureReport.State, _ book: BookWindowController, line: UInt = #line) async throws {
         try await wait(for: id + " " + wanted.rawValue, line: line) {
-            book.showAssets()
             return self.photo(id, book)?.state == wanted
         }
     }
 
     /// The sheets of each drawing of the book that drew any again; "all" for a book that was loaded anew.
-    func drawn(_ book: BookWindowController) -> [[String]] { book.changesHeard.map { $0 as? [String] ?? ["all"] }.filter { !$0.isEmpty } }
+    func drawn(_ book: BookWindowController) -> [[String]] { drawings(of: book) }
     func finished(_ book: BookWindowController, line: UInt = #line) async throws {
         try await wait(for: "the previews", within: 90, line: line) { book.previewTask == nil && !book.canvas.document.sheets.isEmpty && book.canvas.document.sheets.allSatisfy(\.isReadable) }
     }

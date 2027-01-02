@@ -12,14 +12,14 @@ typealias BookEditing = ImageFlowOpenBook.BookEditing
 typealias BookParts = ImageFlowOpenBook.BookParts
 typealias BookText = ImageFlowOpenBook.BookText
 
-/// The book of a window on a Mac: with the compiler, the type check and the packages of the app, and its folders in ~/Library/Caches.
+/// The book of a window on a Mac: with the compiler, the type check and the packages of the app, and with its folders for what can be made again.
 extension BookEditing {
-    convenience init(_ session: BookSession, _ parts: BookParts, isCopy: Bool, pictures: PictureLibraries?, facts: Data?, drafts: BookDrafts = BookDrafts(folder: nil)) {
+    convenience init(_ session: BookSession, _ parts: BookParts, isCopy: Bool, pictures: PictureLibraries?, photos: (any PhotosLibraryPort)?, caches: AppCaches, facts: Data?, drafts: BookDrafts = BookDrafts(folder: nil)) {
         let template = BookTemplate(session, compiler: EsbuildTemplateCompiler.inApp(), checker: NativeTypeChecker.inApp(),
-                                    packages: NpmTemplatePackages.inApp(cache: PreviewCache.folder("template-dependencies", ofTests: "template-dependencies")),
+                                    packages: NpmTemplatePackages.inApp(cache: caches.folder("template-dependencies")),
                                     sdk: .inApp(),
-                                    cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
-        self.init(session, parts, template: template, syntheticPhotos: PreviewCache.folder("synthetic-photos", ofTests: "synthetic-photos"), isCopy: isCopy, pictures: pictures, facts: facts, drafts: drafts)
+                                    cache: TemplateBundleCache(folder: caches.folder("templates")))
+        self.init(session, parts, template: template, syntheticPhotos: caches.folder("synthetic-photos"), isCopy: isCopy, pictures: pictures, photos: photos, facts: facts, drafts: drafts)
     }
 
     /// As `importFiles` of the module, onto the place of a drop.

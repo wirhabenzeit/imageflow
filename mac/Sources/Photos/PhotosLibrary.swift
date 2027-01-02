@@ -106,9 +106,8 @@ extension AppFailure {
     public static let photosGone = AppFailure.photos("The photo is no longer in the Photos library.", domain: "PHPhotosErrorDomain", code: 3201)
 }
 
-/// The library the app uses, one for the whole app: every window reads the same.
-public enum PhotosLibraries {
-    /// What a check has in place of the user's library: the app sets it before anything asks, and a release has none to set. With one, PhotoKit is not touched at all, not even for its status.
-    @MainActor public static var standIn: (([String: String]) -> PhotosLibraryPort?)?
-    @MainActor public static let shared: PhotosLibraryPort = standIn?(CheckMode.environment) ?? PhotoKitLibrary()
+/// The library of the Photos app. A host makes one, for all its windows.
+public enum SystemPhotos {
+    /// `asksForAccess`: whether the system may ask the user for it. Otherwise the status stays as it is.
+    public static func library(asksForAccess: Bool = true) -> any PhotosLibraryPort { PhotoKitLibrary(asksForAccess: asksForAccess) }
 }

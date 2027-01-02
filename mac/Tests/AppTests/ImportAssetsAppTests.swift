@@ -31,7 +31,7 @@ final class ImportAssetsAppTests: AppTestCase {
 
     func testFilesAreCopiedIntoTheBook() async throws {
         let (folder, _, book) = try await openBook(), before = try listed(folder), files = try originals()
-        let words = try await outcome(book) { book.importFiles(paths: [files.cove, files.notes, files.summit, files.track, files.day, files.damaged, files.letter].map(\.path), mode: .copy) }
+        let words = try await outcome(book) { book.assetOperations.importFiles(paths: [files.cove, files.notes, files.summit, files.track, files.day, files.damaged, files.letter].map(\.path), mode: .copy) }
         XCTAssertTrue(words.hasPrefix("Imported 2 photos, 2 texts and 1 file"), words)
         try await settled(book)
         let added = try listed(folder).filter { before[$0.key] == nil }
@@ -46,9 +46,9 @@ final class ImportAssetsAppTests: AppTestCase {
 
         // What the book has, and what it cannot take, changes nothing.
         let number = await book.editing.session.current.number
-        let again = try await outcome(book) { book.importFiles(paths: [files.cove.path, files.track.path], mode: .copy) }
+        let again = try await outcome(book) { book.assetOperations.importFiles(paths: [files.cove.path, files.track.path], mode: .copy) }
         XCTAssertTrue(again.contains("already in this book"), again)
-        _ = try await outcome(book) { book.importFiles(paths: [files.letter.path], mode: .copy) }
+        _ = try await outcome(book) { book.assetOperations.importFiles(paths: [files.letter.path], mode: .copy) }
         let after = await book.editing.session.current.number
         XCTAssertEqual(after, number)
         XCTAssertEqual(try listed(folder).count, before.count + 5)
@@ -82,18 +82,18 @@ final class ImportAssetsAppTests: AppTestCase {
     func testUndoTakesAnImportAwayWithItsFactsAndLeavesTheCopies() async throws {
         let one = FakePhotosLibrary.Asset.made(1), photos = try FakePhotosLibrary.use([one])
         let (folder, _, book) = try await openBook(), start = try lists(folder), before = try listed(folder), files = try originals()
-        _ = try await outcome(book) { book.importFiles(paths: [files.summit, files.notes].map(\.path), mode: .copy) }
-        _ = try await outcome(book) { book.importFiles(paths: [files.far, files.other].map(\.path), mode: .link) }
+        _ = try await outcome(book) { book.assetOperations.importFiles(paths: [files.summit, files.notes].map(\.path), mode: .copy) }
+        _ = try await outcome(book) { book.assetOperations.importFiles(paths: [files.far, files.other].map(\.path), mode: .link) }
         // A photo that was dragged out of Photos comes as a small file inside its library, and is linked there.
         let inside = self.folder.appendingPathComponent("Photos Library.photoslibrary/resources/derivatives/1.jpeg").path
-        let words = try await outcome(book) { book.changeSources { try await $0.importFiles([inside], mode: .copy, dragged: [DraggedPhoto(local: one.local, file: inside, isImage: true)]).words } }
+        let words = try await outcome(book) { book.assetOperations.changeSources { try await $0.importFiles([inside], mode: .copy, dragged: [DraggedPhoto(local: one.local, file: inside, isImage: true)]).words } }
         XCTAssertEqual(words, "Imported 1 photo.")
         try await settled(book)
         let entries = try manifest(folder, "photos.json"), dragged = try XCTUnwrap(entries.first { ($0.value as? [String: Any])?["photos"] != nil })
         XCTAssertEqual(dragged.value as? NSDictionary, ["photos": ["cloud": one.cloud, "name": "ph1.HEIC"]])
         // A file from inside the library that no drag names is refused.
         let refusals = book.editing.refusals.count
-        book.importFiles(paths: [inside], mode: .copy)
+        book.assetOperations.importFiles(paths: [inside], mode: .copy)
         await book.editing.whenDone()
         XCTAssertEqual(book.editing.refusals.count, refusals + 1)
         XCTAssertTrue(book.editing.refusals.words.contains("Drag it from the Photos app instead"), book.editing.refusals.words)
@@ -118,7 +118,7 @@ final class ImportAssetsAppTests: AppTestCase {
 
     func testMovedOriginalsAreFoundAgain() async throws {
         let (folder, _, book) = try await openBook(), before = try listed(folder), files = try originals(), manager = FileManager.default
-        _ = try await outcome(book) { book.importFiles(paths: [files.far, files.farther, files.day, files.other].map(\.path), mode: .link) }
+        _ = try await outcome(book) { book.assetOperations.importFiles(paths: [files.far, files.farther, files.day, files.other].map(\.path), mode: .link) }
         try await settled(book)
         let added = try listed(folder).filter { before[$0.key] == nil }
         func id(_ file: URL) throws -> String { try XCTUnwrap(added.first { $0.value == file.lastPathComponent }?.key) }
@@ -128,13 +128,13 @@ final class ImportAssetsAppTests: AppTestCase {
 
         let moved = self.folder.appendingPathComponent("moved/deep")
         try manager.createDirectory(at: moved, withIntermediateDirectories: true)
-        // A file that is moved on its disk is followed, and nothing is said.
-        let start = try lists(folder), near = self.folder.appendingPathComponent("moved/near.jpg")
+        // A file that is moved on its disk is followed, and nothing is said. Only another name would be one for the book too.
+        let start = try lists(folder), near = self.folder.appendingPathComponent("moved/far.jpg")
         try manager.moveItem(at: files.far, to: near)
-        try await wait(for: "the moved photo") { book.showAssets(); return self.source(book, far)?.path == near.path && self.source(book, far)?.state == .available }
+        try await wait(for: "the moved photo") { self.source(book, far)?.path == near.path && self.source(book, far)?.state == .available }
         XCTAssertEqual(try lists(folder), start, "Where it is is no matter of the book")
         try manager.moveItem(at: near, to: files.far)
-        try await wait(for: "the photo in its old place") { book.showAssets(); return self.source(book, far)?.path == files.far.path }
+        try await wait(for: "the photo in its old place") { self.source(book, far)?.path == files.far.path }
 
         // As on another disk: the files there are other ones.
         for file in [files.far, files.farther, files.day, files.other] {
@@ -149,13 +149,13 @@ final class ImportAssetsAppTests: AppTestCase {
         XCTAssertEqual(repairs(book), [true, true, true])
 
         let undo = book.editing.undoLabel
-        let located = try await outcome(book) { book.locateAsset("photo:" + far, at: moved.appendingPathComponent("far.jpg").path) }
+        let located = try await outcome(book) { book.assetOperations.locateAsset("photo:" + far, at: moved.appendingPathComponent("far.jpg").path) }
         XCTAssertEqual(located, "Located far.jpg.")
         try await settled(book)
         try await states(book, [far], .available)
         XCTAssertEqual(source(book, far)?.path, moved.appendingPathComponent("far.jpg").path)
         let refusals = book.editing.refusals.count
-        book.locateAsset("photo:" + farther, at: moved.appendingPathComponent("day.md").path)
+        book.assetOperations.locateAsset("photo:" + farther, at: moved.appendingPathComponent("day.md").path)
         await book.editing.whenDone()
         XCTAssertEqual(book.editing.refusals.count, refusals + 1, "A text is no photo")
 
@@ -163,10 +163,10 @@ final class ImportAssetsAppTests: AppTestCase {
         let twin = self.folder.appendingPathComponent("moved/twin")
         try manager.createDirectory(at: twin, withIntermediateDirectories: true)
         try manager.copyItem(at: moved.appendingPathComponent("farther.jpg"), to: twin.appendingPathComponent("farther.jpg"))
-        let two = try await outcome(book) { book.locateMissing(in: self.folder.appendingPathComponent("moved").path) }
+        let two = try await outcome(book) { book.assetOperations.locateMissing(in: self.folder.appendingPathComponent("moved").path) }
         XCTAssertEqual(two, "2 assets located. Multiple matches need Locate… for: farther.jpg")
         try manager.removeItem(at: twin)
-        let last = try await outcome(book) { book.locateMissing(in: self.folder.appendingPathComponent("moved").path) }
+        let last = try await outcome(book) { book.assetOperations.locateMissing(in: self.folder.appendingPathComponent("moved").path) }
         XCTAssertEqual(last, "1 asset located.")
         try await settled(book)
         try await states(book, [farther, day, track], .available)
@@ -184,7 +184,7 @@ final class ImportAssetsAppTests: AppTestCase {
         try await states(book, [track], .missing)
         XCTAssertEqual(repairs(book), [true, true, false])
         try manager.moveItem(at: away, to: moved.appendingPathComponent("b.gpx"))
-        book.retrySources()
+        book.assetOperations.retrySources()
         try await states(book, [track], .available)
     }
 
@@ -192,24 +192,24 @@ final class ImportAssetsAppTests: AppTestCase {
 
     func testLightroomIsAskedForItsSelection() async throws {
         let (folder, _, book) = try await openBook(), start = try lists(folder), before = Set(try manifest(folder, "photos.json").keys)
-        book.importSelectedFromLightroom()
+        book.assetOperations.importSelectedFromLightroom()
         try await answer(book, "Lightroom Classic is not connected", with: "Cancel")
         let lightroom = try await connected(book, photos: 4)
-        book.importSelectedFromLightroom()
+        book.assetOperations.importSelectedFromLightroom()
         try await answer(book, "No photos are selected in Lightroom Classic", with: "Cancel")
         lightroom.selection = [lightroom.uuid(0), lightroom.uuid(1)]
-        book.importSelectedFromLightroom()
+        book.assetOperations.importSelectedFromLightroom()
         try await answer(book, "Import 2 photos selected in Lightroom Classic?", with: "Cancel")
         try await settled(book)
         XCTAssertEqual(try lists(folder), start)
 
-        let heard = book.changesHeard.count
-        book.importSelectedFromLightroom()
+        let heard = drawings(of: book).count
+        book.assetOperations.importSelectedFromLightroom()
         try await answer(book, "Import 2 photos", with: "Import")
         XCTAssertEqual(book.statusText, "Imported 2 photos.")
         try await settled(book)
         let first = try await there(book, folder, 2, besides: before)
-        XCTAssertEqual(book.changesHeard[heard...].filter { ($0 as? [String]) != [] }.count, 0, "No sheet shows the new pictures: \(book.changesHeard[heard...])")
+        XCTAssertEqual(Array(drawings(of: book)[heard...]), [], "No sheet shows the new pictures")
         let entries = try manifest(folder, "photos.json")
         XCTAssertEqual(Set(first.compactMap { entries[$0] as? NSDictionary }), Set([0, 1].map { ["lightroom": ["catalog": lightroom.catalog, "uuid": lightroom.uuid($0), "name": "DSC_000\($0).ARW"]] as NSDictionary }))
         for id in first { XCTAssertNotNil(id.range(of: "^ph-[0-9a-f]{8}-[0-9a-f]{3}$", options: .regularExpression), id) }
@@ -218,13 +218,13 @@ final class ImportAssetsAppTests: AppTestCase {
         XCTAssertFalse(first.contains(where: sheets.contains), "They are in no box")
 
         lightroom.selection = [lightroom.uuid(1), lightroom.uuid(2)]
-        book.importSelectedFromLightroom()
+        book.assetOperations.importSelectedFromLightroom()
         try await answer(book, "Import 2 photos", with: "Import")
         XCTAssertEqual(book.statusText, "Imported 1 photo; 1 file is already in this book.")
         try await settled(book)
         let all = try await there(book, folder, 3, besides: before)
         let number = await book.editing.session.current.number
-        book.importSelectedFromLightroom()
+        book.assetOperations.importSelectedFromLightroom()
         try await answer(book, "Import 2 photos", with: "Import")
         XCTAssertEqual(book.statusText, "2 files are already in this book; nothing new to import.")
         let after = await book.editing.session.current.number
@@ -234,7 +234,6 @@ final class ImportAssetsAppTests: AppTestCase {
             try await step(book) { isUndo ? $0.undo() : $0.redo() }
             XCTAssertEqual(Set(try manifest(folder, "photos.json").keys).subtracting(before).count, count)
             try await wait(for: "the strip with \(count) of them") {
-                book.showAssets()
                 return book.assets?.photos.filter { all.contains($0.source) }.count == count
             }
         }
@@ -260,7 +259,7 @@ final class ImportAssetsAppTests: AppTestCase {
     func testPhotosThatWerePickedAreLinked() async throws {
         let picked = [1, 2].map(FakePhotosLibrary.Asset.made), photos = try FakePhotosLibrary.use(picked)
         let (folder, _, book) = try await openBook(), before = Set(try manifest(folder, "photos.json").keys)
-        book.importPicked(picked.map(\.local) + ["NO-SUCH-PHOTO/L0/001"])
+        book.assetOperations.importPicked(picked.map(\.local) + ["NO-SUCH-PHOTO/L0/001"])
         await book.editing.whenDone()
         XCTAssertEqual(book.statusText, "Imported 2 photos.")
         try await settled(book)
@@ -270,20 +269,20 @@ final class ImportAssetsAppTests: AppTestCase {
         XCTAssertEqual(Set(added.compactMap { facts(folder)[$0]?["digest"] as? String }).count, 2)
         XCTAssertEqual(photos.imageRequests.filter(picked.map(\.local).contains).sorted(), picked.map(\.local), "Each picture is asked for once")
 
-        book.importPicked(["NO-SUCH-PHOTO/L0/001"])
+        book.assetOperations.importPicked(["NO-SUCH-PHOTO/L0/001"])
         try await answer(book, "Only still photos can be linked from Photos.", with: "Cancel")
         // Its app shows one photo at a time.
         book.assetStrip.model.setTab(.photo)
         book.assetStrip.select(ids: Array(added), chooses: true)
         try fire("Show in Photos", book)
-        try await wait(for: "the address of one of them") { book.filesOpened.last?.hasPrefix("photos") == true }
+        try await wait(for: "the address of one of them") { self.record.handed.last?.hasPrefix("photos") == true }
         XCTAssertEqual(try Set(manifest(folder, "photos.json").keys), before.union(added))
     }
 
     func testAccessToPhotosIsAskedForAndSaidWhereItIsRefused() async throws {
         let one = FakePhotosLibrary.Asset.made(1), photos = try FakePhotosLibrary.use([one])
         let (folder, _, book) = try await openBook(), before = Set(try manifest(folder, "photos.json").keys)
-        book.importPicked([one.local])
+        book.assetOperations.importPicked([one.local])
         await book.editing.whenDone()
         try await settled(book)
         let id = try await XCTUnwrapFirst(there(book, folder, 1, besides: before))
@@ -293,25 +292,25 @@ final class ImportAssetsAppTests: AppTestCase {
         try await states(book, [id], .denied)
         XCTAssertNotNil(book.assets?.photos.first { $0.source == id }?.thumbnailPath)
         XCTAssertEqual(book.assets?.photos.first { $0.source == id }?.repairs, [.allow])
-        book.importFromPhotos()
+        book.assetOperations.importFromPhotos()
         try await answer(book, "ImageFlow may not read the Photos library, so it cannot link photos from it.", with: "Cancel")
-        book.importPicked([one.local])
+        book.assetOperations.importPicked([one.local])
         try await answer(book, "Photos", with: "Cancel")
         book.assetStrip.model.setTab(.photo)
         book.assetStrip.select(ids: [id], chooses: true)
         try fire("Allow Access to Photos…", book)
         try await answer(book, "Allow ImageFlow to read your Photos library", with: "Cancel")
         photos.setStatus("restricted")
-        book.allowPhotosAccess()
+        book.assetOperations.allowPhotosAccess()
         try await answer(book, "Access to the Photos library is restricted on this Mac.", with: "Cancel")
         photos.setStatus("unsupported-build")
-        book.allowPhotosAccess()
+        book.assetOperations.allowPhotosAccess()
         try await answer(book, "This build of ImageFlow cannot read the Photos library.", with: "Cancel")
 
         // Not asked yet: the system asks, and the book has its photo again.
         let asked = photos.requestAccessCalls, fetched = photos.imageRequests.count
         photos.setStatus("notDetermined")
-        book.allowPhotosAccess()
+        book.assetOperations.allowPhotosAccess()
         try await states(book, [id], .available)
         XCTAssertEqual(photos.status, "authorized")
         XCTAssertGreaterThan(photos.requestAccessCalls, asked)
@@ -389,8 +388,8 @@ private extension ImportAssetsAppTests {
     }
     /// Whether the Assets menu offers Retry, Locate Folder… and Locate….
     func repairs(_ book: BookWindowController) -> [Bool] {
-        [#selector(BookWindowController.retrySources), #selector(BookWindowController.locateMissingAssets), #selector(BookWindowController.locateChosenAsset)]
-            .map { book.validateMenuItem(NSMenuItem(title: "", action: $0, keyEquivalent: "")) }
+        [#selector(AssetOperationsController.retrySources), #selector(AssetOperationsController.locateMissingAssets), #selector(AssetOperationsController.locateChosenAsset)]
+            .map { book.assetOperations.validateMenuItem(NSMenuItem(title: "", action: $0, keyEquivalent: "")) }
     }
 
     func connected(_ book: BookWindowController, photos: Int) async throws -> LightroomStandIn {
@@ -431,7 +430,6 @@ private extension ImportAssetsAppTests {
     func provider(_ book: BookWindowController, _ id: String) -> SourceProvider? { source(book, id)?.provider }
     func states(_ book: BookWindowController, _ ids: some Collection<String>, _ wanted: PictureReport.State, line: UInt = #line) async throws {
         try await wait(for: ids.joined(separator: ", ") + " " + wanted.rawValue, line: line) {
-            book.showAssets()
             return ids.allSatisfy { self.source(book, $0)?.state == wanted }
         }
     }
@@ -440,7 +438,6 @@ private extension ImportAssetsAppTests {
     func there(_ book: BookWindowController, _ folder: URL, _ count: Int, besides before: Set<String>, line: UInt = #line) async throws -> Set<String> {
         var ids: Set<String> = []
         try await wait(for: "\(count) pictures in the strip", line: line) {
-            book.showAssets()
             ids = Set(try self.manifest(folder, "photos.json").keys).subtracting(before)
             return ids.count == count && ids.allSatisfy { self.source(book, $0)?.state == .available && self.source(book, $0)?.thumbnailPath != nil }
         }
@@ -470,7 +467,7 @@ extension FakePhotosLibrary {
     /// The app's library, with these photos in it and with access. `leave` puts it back.
     @MainActor
     static func use(_ assets: [Asset], status: String = "authorized") throws -> FakePhotosLibrary {
-        let library = try XCTUnwrap(PhotosLibraries.shared as? FakePhotosLibrary, "The test plan names a stand-in for Photos")
+        let library = try XCTUnwrap((NSApp.delegate as! DocumentAppDelegate).services.windows.photos as? FakePhotosLibrary, "The test plan names a stand-in for Photos")
         library.replaceAssets(assets)
         library.setStatus(status)
         return library
@@ -478,7 +475,7 @@ extension FakePhotosLibrary {
     /// As the app has it at its start: without photos, in a build that cannot read any.
     @MainActor
     static func leave() {
-        guard let library = PhotosLibraries.shared as? FakePhotosLibrary else { return }
+        guard let library = (NSApp.delegate as! DocumentAppDelegate).services.windows.photos as? FakePhotosLibrary else { return }
         library.setStatus("unsupported-build")
         library.replaceAssets([])
         library.imageDelay = .zero

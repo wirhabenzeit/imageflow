@@ -88,8 +88,12 @@ async function inspect(app, key) {
   const program = join(app, 'Contents/MacOS/ImageFlow'), read = (tool, ...args) => execFileSync(tool, [...args, program], { encoding: 'utf8', maxBuffer: 1 << 29 });
   const names = read('nm').split('\n'), words = read('strings', '-a').split('\n');
   assert.ok(names.some((name) => name.includes('BookWindowController')), 'the program has its symbols');
-  assert.deepEqual(names.filter((name) => /TestControl|FakePhotosLibrary|UpdateFixture/.test(name)), [], 'the code that only checks use');
-  for (const word of ['TEST ', 'hiddenPages', 'Editing the book in place', 'IMAGEFLOW_OSR_SOFTWARE']) assert.ok(!words.includes(word), 'The program has “' + word + '”');
+  assert.deepEqual(names.filter((name) => /TestControl|FakePhotosLibrary|UpdateFixture|QuietChecks|CheckRecord|TestPages|TestFolder/.test(name)), [], 'the code that only checks use');
+  for (const word of ['TEST ', 'hiddenPages', 'Editing the book in place']) assert.ok(!words.includes(word), 'The program has “' + word + '”');
+  // All that the app reads of the variables of checks: whether one started it, which keeps it off the user's folders (AppRun.swift), and what the package's own tests set, which are no app.
+  const variables = new Set(words.flatMap((word) => word.match(/\bIMAGEFLOW_[A-Z_]+/g) ?? []));
+  for (const known of ['IMAGEFLOW_TEST_CONTROL', 'IMAGEFLOW_FULL_TESTS']) variables.delete(known);
+  assert.deepEqual([...variables], [], 'the variables of checks');
   // The feed of the updates is a constant of the release build, and of no other.
   const feed = 'https://imageflow.uk/updates/native', development = resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow');
   assert.ok(words.includes(feed), 'The program does not have the address of its updates');

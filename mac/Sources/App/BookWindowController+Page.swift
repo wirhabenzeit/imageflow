@@ -103,7 +103,6 @@ extension BookWindowController {
     func thumbnailPath(forPhoto id: String) -> String? { assets?[AssetKey(.photo, id)]?.thumbnailPath }
 
     func editorCoordinatorDidChange() {
-        historyChanged()
         stateChanges.note()
         previewsMayGoOn()
     }
@@ -117,23 +116,14 @@ extension BookWindowController {
         }
         selectionMoved()
         sidebar.sync()
-        if changed { refreshSheetPanels() }
     }
-    func editorSideDidChange() { refreshSheetPanels() }
-    func editorDidBecomeLive() { refreshSheetPanels() }
-    func editorWorkStateDidChange() {
-        sync?.lookAtWork()
-        historyChanged()
-    }
+    func editorWorkStateDidChange() { sync?.lookAtWork() }
     func editorEditBarDidChange(_ state: EditBarState) {
         previewsMayGoOn()
         inspector?.updateEditBarState(state)
     }
     /// The selection went back to the live sheet, which the editor could not leave.
-    func editorSyncSidebar() {
-        sidebar.sync()
-        refreshSheetPanels()
-    }
+    func editorSyncSidebar() { sidebar.sync() }
     func editorRevealSelection(animated: Bool) { _ = revealSelection(animated: animated) }
     func reportStatus(_ message: String) { report(message) }
     func showNotice(_ text: String, isError: Bool) { show(notice: text, isError: isError) }
@@ -161,26 +151,25 @@ extension BookWindowController {
         let isPhoto = ask.kind == "photo"
         if ask.action == "edit", !isPhoto {
             guard acceptsEdits else { return BookEditing.unsupported }
-            editText(ask.id)
+            assetOperations.editText(ask.id)
             return nil
         }
         switch ask.action {
         case "show-assets": return showInAssets(isPhoto ? .photo : .text, ask.id) ? nil : "The book has no such " + ask.kind + " any more."
-        case "show-lightroom": showInLightroom(photoIDs: [ask.id]); return nil
-        case "show-photos": showInPhotos([ask.id]); return nil
+        case "show-lightroom": assetOperations.showInLightroom(photoIDs: [ask.id]); return nil
+        case "show-photos": assetOperations.showInPhotos([ask.id]); return nil
         default: break
         }
         let asset = assets?[AssetKey(isPhoto ? .photo : .text, ask.id)], path = asset.map { $0.shownPath ?? "" }
         guard let path else { return "The book has no such " + ask.kind + " any more." }
         guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return isPhoto ? "The photo’s original is not available." : "The text’s file is missing." }
-        if BookJobs.automated { filesOpened.append(ask.action + " " + (path as NSString).lastPathComponent) }
         switch ask.action {
         case "quick-look":
             if assetStrip.model.activeTab != (isPhoto ? .photo : .text) { assetStrip.model.setTab(isPhoto ? .photo : .text) }
             guard assetStrip.quickLook(id: ask.id) else { return "The file cannot be shown." }
-        case "reveal": if !BookJobs.automated { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-        case "open-app": return isPhoto ? nil : asset.flatMap(openText)
-        case "open": if !BookJobs.automated, !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
+        case "reveal": ports.show(URL(fileURLWithPath: path))
+        case "open-app": return isPhoto ? nil : asset.flatMap(assetOperations.openText)
+        case "open": if !ports.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
         default: return "Not available in the native editor yet."
         }
         return nil
@@ -196,7 +185,7 @@ extension BookWindowController {
 
 /// What the jobs of the book ask of its window.
 extension BookWindowController {
-    /// What the user is in the middle of here (`BookObserver.work`). All of it is observable.
+    /// What the user is in the middle of here (`BookParticipant.work`). All of it is observable.
     var work: WindowWork {
         guard !editorBridge.coordinator.isClosing else { return WindowWork() }
         return WindowWork(isEditing: editorBridge.isEditingInPage, isDrawing: !isBookOpen || isDrawing)

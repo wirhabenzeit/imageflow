@@ -55,12 +55,9 @@ final class BookPresentation: NSObject, NSWindowDelegate {
         channel.onChange = { [weak self, weak channel] connected in
             if !connected, channel?.hasEnded == true { Task { self?.end(problem: "The presentation has stopped. The book is not affected.") } }
         }
-        var observer = BookObserver()
-        observer.onDrawn = { [weak channel] in channel?.post(AppEventBookChanged.self, AppBookChanged($0)) }
-        observation = editing.observe(observer)
+        observation = editing.observe { [weak channel] in if case .drawn(let drawing) = $0 { channel?.post(AppEventBookChanged.self, AppBookChanged(drawing)) } }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         fit()
-        QuietChecks.keepBack(window)
         window.makeKeyAndOrderFront(nil)
         engine.focus(view)
     }
@@ -131,11 +128,11 @@ final class PresentationWindow: NSWindow {
 extension BookWindowController {
     @objc func togglePresentation() {
         if let bookPresentation { return bookPresentation.end() }
-        guard let sheet = workspace.requestedSheetID else { return QuietChecks.beep() }
+        guard let sheet = workspace.requestedSheetID else { return ports.beep() }
         present(from: sheet)
     }
     @objc func presentFromBeginning() {
-        guard let first = workspace.sheets?.ids.first else { return QuietChecks.beep() }
+        guard let first = workspace.sheets?.ids.first else { return ports.beep() }
         present(from: first)
     }
 

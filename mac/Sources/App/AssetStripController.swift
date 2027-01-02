@@ -31,9 +31,12 @@ final class AssetStripController: NSObject, NSMenuItemValidation {
     /// The canvas has another height.
     var onResized: (() -> Void)?
 
+    /// Whether it may move as it opens and closes.
+    private let slides: Bool
+
     /// Both are in the column: the canvas takes whatever the strip leaves, and the strip keeps its height while open.
-    init(strip: AssetStripView, below canvas: NSView, in column: NSView, workspace: BookWorkspace) {
-        (self.strip, self.canvas, self.column, self.workspace) = (strip, canvas, column, workspace)
+    init(strip: AssetStripView, below canvas: NSView, in column: NSView, workspace: BookWorkspace, slides: Bool) {
+        (self.strip, self.canvas, self.column, self.workspace, self.slides) = (strip, canvas, column, workspace, slides)
         height = strip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         wanted = strip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         wanted.priority = NSLayoutConstraint.Priority(480)
@@ -90,7 +93,7 @@ final class AssetStripController: NSObject, NSMenuItemValidation {
     /// Only the canvas gives up the room for it. `animated` slides it as the side panels do (`PanelMotion`).
     func set(_ next: PanelMode, animated: Bool = false) {
         let shown = strip.isHidden ? 0 : max(0, strip.frame.height - bottom.constant)
-        let isSliding = animated && next != mode && PanelMotion.isOn(in: column.window)
+        let isSliding = animated && next != mode && slides && PanelMotion.isOn(in: column.window)
         if next != .hidden { lastVisibleMode = next }
         mode = next
         moves += 1

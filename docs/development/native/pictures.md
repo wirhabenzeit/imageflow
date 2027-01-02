@@ -125,13 +125,13 @@ manifest counts as a name, so a field of a later version keeps its file. Manage 
 
 ### The asset strip
 
-`StripAssets` (`Sources/App/`) puts together
+`StripAssets` (`Sources/Panels/`) puts together
 
 - what the book says (`BookSources`, `Sources/BookCore/Live/`): its photos, texts and parameter files, where each is used or set aside, and the types of file its template takes;
 - how each picture is (`OpenBookPictures.details()`): state, thumbnail, size, date, rating and the rest of its fact;
 - what the texts hold (`TextExcerpt`): from the book as it is edited, and of a linked one from its file, or from `mirror/` while that is away.
 
-`AssetState+Book` makes the strip's state of it. A photo that is not as it should be says so on its tile (`AssetItem.stateLabel`): Loading, Missing, Offline, No access, On another Mac, Not approved, Unavailable; the tooltip has the
+`AssetState+Book` makes the strip's state of it, which is there as `StripAssets.latest`: the strip, Manage Assets and the Inspector follow it ([when it is read again](documents-and-window.md#what-is-read-again)). A photo that is not as it should be says so on its tile (`AssetItem.stateLabel`): Loading, Missing, Offline, No access, On another Mac, Not approved, Unavailable; the tooltip has the
 whole reason. Its thumbnail stays if there is one. Missing thumbnails are made in the background and come in groups. Retry in a tile's menu looks at the files and asks the libraries again; a photo of Lightroom that is offline also offers to open
 Lightroom Classic, and a file Locate… and Locate Folder….
 
@@ -276,7 +276,7 @@ as files. The app reads the libraries itself, one set for all its windows: see
   Pictures whose provider is not ready show a loading state in the strip (`AssetItem.isPending`). While the user is editing
   in the page (an open inline text, crop, element or parameter editor, or a spread being dragged: the page tells the app, event
   `editing`), changes of pictures wait.
-- **Import from Photos…** asks for access through the same library (`PhotosLibraries.shared`), so the answer to the
+- **Import from Photos…** asks for access through the same library (`WindowServices.photos`), so the answer to the
   system prompt counts for all windows, as for the open-time ask.
 - **The prompt names ImageFlow only when ImageFlow is the responsible app.** macOS asks the app that started the
   process. `node mac/run.mjs` starts the app as a child of the terminal, so the terminal answers for it: Photos pictures

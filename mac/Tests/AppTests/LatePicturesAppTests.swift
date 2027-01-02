@@ -186,7 +186,7 @@ private extension LatePicturesAppTests {
     }
     /// The sheets whose previews are there for the next launch, as they are in the book now.
     func kept(_ book: BookWindowController) async throws -> [String] {
-        let cache = PreviewCache(engine: book.engine.name), urls = book.workspace.previewURLs
+        let cache = PreviewCache(services.windows.previews.folder, engine: book.engine.name, width: services.windows.previews.width), urls = book.workspace.previewURLs
         guard let revision = urls.first.flatMap(RenderURL.revision), let drawn = book.editing.pages.server.book(revision) else { return [] }
         let identity = await Task.detached { cache.identity(of: drawn) }.value
         return urls.indices.compactMap { index in RenderURL.spread(urls[index]).flatMap { cache.isValid(cache.url(index: index, spread: $0, identity: identity)) ? $0 : nil } }

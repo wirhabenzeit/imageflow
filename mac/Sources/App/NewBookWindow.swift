@@ -10,10 +10,10 @@ import UniformTypeIdentifiers
 @MainActor
 final class NewBookWindow: NSWindowController, NSWindowDelegate {
     let state = NewBookState()
-    private let templates: AppTemplates, books: BookDocumentController
+    private let templates: AppTemplates, books: BookDocumentController, ports: AppPorts
 
-    init(_ templates: AppTemplates, _ books: BookDocumentController) {
-        (self.templates, self.books) = (templates, books)
+    init(_ templates: AppTemplates, _ books: BookDocumentController, _ services: WindowServices) {
+        (self.templates, self.books, ports) = (templates, books, services.ports)
         let window = NSWindow([.titled, .closable, .resizable])
         super.init(window: window)
         window.title = "New Book"
@@ -21,7 +21,7 @@ final class NewBookWindow: NSWindowController, NSWindowDelegate {
         state.onCancel = { [weak self] in self?.window?.performClose(nil) }
         state.onManage = { NSApp.sendAction(#selector(DocumentAppDelegate.showTemplates(_:)), to: nil, from: nil) }
         templates.onChange { [weak self] in self?.show() }
-        fillWindow(with: NewBookContentView(state: state), size: NSSize(width: 720, height: 500), minSize: NSSize(width: 520, height: 400), savedAs: "NewBookWindow")
+        fillWindow(with: NewBookContentView(state: state), size: NSSize(width: 720, height: 500), minSize: NSSize(width: 520, height: 400), savedAs: services.preferences.frameName("NewBookWindow"))
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -58,7 +58,7 @@ final class NewBookWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func place(for template: LibraryTemplate, _ window: NSWindow) async -> URL? {
-        await AppPorts.place(.init(purpose: .newBook, title: "New Book", prompt: "Create", name: template.bookName, types: [UTType(BookDocument.type)].compactMap(\.self), needsFreePlace: true), on: window)
+        await ports.place(.init(purpose: .newBook, title: "New Book", prompt: "Create", name: template.bookName, types: [UTType(BookDocument.type)].compactMap(\.self), needsFreePlace: true), on: window)
     }
 }
 

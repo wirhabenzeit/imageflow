@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBook
+import ImageFlowConcurrency
 import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowSyncSetup
@@ -23,7 +24,7 @@ extension BookWindowController {
     /// The user has arranged the window: the next one opens so, and this one if macOS opens it again.
     func layoutChanged() {
         guard !isShowingLayout, !focusTransition else { return }
-        PanelPreferences.layout = workspace.layout
+        services.preferences.layout = workspace.layout
         bookWindow.invalidateRestorableState()
     }
 
@@ -77,7 +78,7 @@ struct ChromeFollowers {
 
 extension BookWindowController {
     /// The bars read most of what they show from its owners (`BookChromeSource`). What is left is worked out again when something it is made of changes.
-    /// Zoom, Undo and Redo are AppKit's and say so themselves (`showZoom`, `historyChanged`).
+    /// The zoom is AppKit's and says so itself (`showZoom`), and so does a text whose Undo is meant (`historyChanged`).
     func followState() {
         chrome.source = self
         followers = ChromeFollowers(
@@ -93,15 +94,18 @@ extension BookWindowController {
             },
             others: [
                 Follower { [weak self] in self?.check.refresh() },
-                Follower { [weak self] in
-                    let words = self?.copying?.text
-                    self?.assetManager?.show(progress: words)
+                // The assets of the book, for the strip. Manage Assets and the Inspector follow them themselves.
+                Follower(of: { [weak self] in self?.assets }) { [weak self] in
+                    guard let self, let assets = $0 else { return }
+                    assetStrip.model.apply(assets)
+                    showImported()
+                    assetOperations.askForPhotosAccessIfNeeded(assets)
                 },
                 Follower { [weak self] in
                     guard let self else { return }
                     emptyBook.isEnabled = acceptsEdits
                 },
-            ]
+            ] + inspector.followers
         )
         let center = NotificationCenter.default
         for name in [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification] { center.addObserver(self, selector: #selector(sheetsOfWindowChanged), name: name, object: bookWindow) }
@@ -153,7 +157,7 @@ extension BookWindowController {
 extension BookWindowController: BookChromeSource {
     /// The jobs of the book, which all of its windows show. The previews of photos without a file (Apple Photos, Lightroom) while nothing else is on show.
     private var task: JobProgress? { editing.exports.progress ?? copying ?? previewsLoading }
-    private var copying: JobProgress? {
+    var copying: JobProgress? {
         editing.copyProgress.now.map {
             JobProgress(text: $0.stage == .preparing ? "Preparing original \(min($0.done + 1, $0.total)) of \($0.total)…" : "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total,
                         canCancel: $0.stage != .importing)
@@ -183,4 +187,11 @@ extension BookWindowController {
 
     /// Where the book of this window is.
     var folderOfDocument: URL? { (document as? NSDocument)?.fileURL }
+}
+
+extension BookChromeState {
+    /// Only what is another one is told to the bars.
+    func set<Value: Equatable>(_ property: ReferenceWritableKeyPath<BookChromeState, Value>, _ value: Value) {
+        if self[keyPath: property] != value { self[keyPath: property] = value }
+    }
 }

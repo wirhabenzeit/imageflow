@@ -28,7 +28,7 @@ final class CaptionPopover: NSObject, NSPopoverDelegate {
         asked += 1
         let number = asked
         Task { [weak self, book] in
-            guard await self?.finish() == nil else { return QuietChecks.beep() }
+            guard await self?.finish() == nil else { return book.ports.beep() }
             // The page may have the caption open, or the photo's crop.
             guard await book.settlePage() == nil else { return }
             let found = try? await book.panels.photo(in: place)
@@ -73,7 +73,7 @@ final class CaptionPopover: NSObject, NSPopoverDelegate {
         if rect.isEmpty { rect = CGRect(x: document.visibleRect.midX, y: document.visibleRect.midY, width: 1, height: 1) }
         let next = NSPopover()
         next.behavior = .transient
-        next.animates = !BookJobs.automated
+        next.animates = book.ports.isAttended
         next.delegate = self
         next.contentViewController = NSHostingController(rootView: CaptionEditorView(model: editor))
         popover = next
@@ -94,7 +94,7 @@ final class CaptionPopover: NSObject, NSPopoverDelegate {
     /// The user goes elsewhere: what is typed is saved, and the popover is gone once it is.
     func leave() {
         guard let editor else { return }
-        Task { if await editor.finish() != nil { QuietChecks.beep() } }
+        Task { if await editor.finish() != nil { book.ports.beep() } }
     }
     /// A click elsewhere, or Escape.
     func popoverShouldClose(_ popover: NSPopover) -> Bool {

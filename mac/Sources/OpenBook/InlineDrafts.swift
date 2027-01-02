@@ -95,13 +95,9 @@ public struct InlineDraftStore: Equatable, Sendable {
 
     // MARK: Where a book's file is
 
-    /// The folder that holds one file of backups per book, so two running apps never write the same file. A test run (`IMAGEFLOW_TEST_CONTROL`) keeps it under its own work folder, never in
-    /// the account's Application Support.
-    public static func folder(environment: [String: String], work: URL, support: URL, bundleIdentifier: String?, inPlace: Bool = true) -> URL {
-        if let path = environment["IMAGEFLOW_DRAFT_STORE"], !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
-        // A temporary copy's backups die with its work folder: they would never be offered again.
-        if environment["IMAGEFLOW_TEST_CONTROL"] == "1" || !inPlace { return work.appendingPathComponent("inline-drafts", isDirectory: true) }
-        return support.appendingPathComponent(bundleIdentifier ?? "ImageFlow", isDirectory: true).appendingPathComponent("inline-drafts", isDirectory: true)
+    /// The folder that holds one file of backups per book, so two running apps never write the same file. `support`: the account's Application Support.
+    public static func folder(support: URL, bundleIdentifier: String?) -> URL {
+        support.appendingPathComponent(bundleIdentifier ?? "ImageFlow", isDirectory: true).appendingPathComponent("inline-drafts", isDirectory: true)
     }
 
     /// Removes the files nothing was saved to for as long as a draft is kept.

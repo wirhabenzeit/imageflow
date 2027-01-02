@@ -12,7 +12,6 @@ extension NSWindowController {
         guard let window else { return }
         (window.isReleasedWhenClosed, window.isRestorable, window.isExcludedFromWindowsMenu) = (false, false, !isListed)
         window.delegate = self as? NSWindowDelegate
-        QuietChecks.keepBack(window)
     }
 
     /// Fills the window with a view, and puts it in the middle of the screen or, with a name, where the user left it. `hasToolbar`: the toolbar and the search field are the view's.
@@ -27,6 +26,6 @@ extension NSWindowController {
         window.contentViewController = host
         window.setContentSize(size)
         window.center()
-        if let name, !BookJobs.automated { windowFrameAutosaveName = name }
+        if let name { windowFrameAutosaveName = name }
     }
 }

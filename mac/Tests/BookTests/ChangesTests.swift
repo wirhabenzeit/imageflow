@@ -15,6 +15,7 @@ final class ChangesTests: BookTestCase {
         }
         /// Returns once there is as much as this.
         func reaches(_ wanted: Int) async throws { while number < wanted { try await changes.next() } }
+        func becomes(_ wanted: Int, within limit: Duration) async throws -> Bool { try await changes.wait(within: limit) { number == wanted } }
     }
 
     func testAllWhoWaitLookAgain() async throws {
@@ -52,6 +53,27 @@ final class ChangesTests: BookTestCase {
         changes.note()
         try await told.value
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(300))
+    }
+
+    func testWhatIsWaitedForIsSoOrTheTimeIsUp() async throws {
+        let state = State(), isSo = try await state.becomes(0, within: .zero)
+        XCTAssertTrue(isSo, "At once, whatever the limit is")
+        let waiting = Task { try await state.becomes(3, within: .seconds(600)) }, given = Task { try await state.becomes(4, within: .seconds(600)) }
+        try await until("both wait") { state.changes.count == 2 }
+        await state.set(2)
+        try await until("both wait on") { state.changes.count == 2 }
+        await state.set(3)
+        let isThree = try await waiting.value
+        XCTAssertTrue(isThree)
+        try await until("the other one waits on") { state.changes.count == 1 }
+        given.cancel()
+        do { _ = try await given.value; XCTFail("waited on") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        // Changes of something else do not put off the end.
+        let noise = Task { while !Task.isCancelled { state.changes.note(); try? await Task.sleep(for: .milliseconds(5)) } }
+        let isFour = try await state.becomes(4, within: .milliseconds(60))
+        noise.cancel()
+        XCTAssertFalse(isFour)
+        XCTAssertEqual(state.changes.count, 0)
     }
 
     /// Nobody is left waiting when changes, ends and cancellations come at the same time on many threads.

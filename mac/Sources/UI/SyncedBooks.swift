@@ -190,8 +190,8 @@ public final class SyncedBooks {
     }
     private func open(_ row: SyncedBookRow) async throws -> BookSyncModel? {
         guard let folder = row.folder, let sync = try await library.open(folder) else { return nil }
-        // Until its first sync has ended nothing is known of a conflict.
-        for _ in 0..<100 { if case .notYetKnown? = sync.status?.state { try await Task.sleep(for: .milliseconds(100)) } else { break } }
+        // Before that nothing is known of a conflict.
+        try await sync.firstSync(within: .seconds(10))
         return sync
     }
     private func turnOff(_ row: SyncedBookRow, _ storage: SyncStorageID) async throws {

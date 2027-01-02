@@ -16,7 +16,7 @@ public final class ParameterInspector {
     @ObservationIgnored public var onReset: (([InspectorModel.Field]) -> Void)?
     /// Gives both pages of the sheet the value that one of them shows: `isEntered` if that is not in the book yet.
     @ObservationIgnored public var onApplyToBothPages: ((_ field: InspectorModel.Field, _ facing: ParameterAddress, _ value: Value, _ isEntered: Bool) -> Void)?
-    public let fold = PanelFold("inspector.parametersCollapsed")
+    public let fold: PanelFold
 
     public private(set) var state = InspectorForm.empty
     /// What the form shows now. A control the user is changing keeps the one it had (`SettingState.basis`).
@@ -24,7 +24,7 @@ public final class ParameterInspector {
     public private(set) var settings = SettingsModel([])
     @ObservationIgnored private var schema: Schema?
 
-    public init() {}
+    public init(_ preferences: PanelPreferences = PanelPreferences()) { fold = PanelFold("inspector.parametersCollapsed", in: preferences) }
 
     /// Everything about a form that decides which controls there are.
     private struct Schema: Equatable {

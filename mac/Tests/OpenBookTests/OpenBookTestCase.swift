@@ -93,9 +93,9 @@ class OpenBookTestCase: XCTestCase {
 extension BookEditing {
     /// A window of the book that has this open.
     func observe(settling settlePage: @escaping () async -> String?) -> ObservationToken {
-        var window = BookObserver()
+        var window = BookParticipant()
         window.settlePage = settlePage
-        return observe(window)
+        return observe(as: window) { _ in }
     }
 }
 

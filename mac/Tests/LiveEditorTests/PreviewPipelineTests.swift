@@ -163,7 +163,7 @@ private final class Window: PreviewCanvas, LiveSheet {
     init(_ ids: [String], in directory: URL) {
         workspace.show(sheetIDs: ids)
         workspace.request(ids.first)
-        pipeline = PreviewPipeline(canvas: self, workspace: workspace, directory: directory, cache: PreviewCache(engine: "test"), book: { _ in nil }, makeRenderer: { [unowned self] in Page(self) })
+        pipeline = PreviewPipeline(canvas: self, workspace: workspace, directory: directory, cache: PreviewCache(directory.appendingPathComponent("cache", isDirectory: true), engine: "test"), book: { _ in nil }, makeRenderer: { [unowned self] in Page(self) })
         pipeline.editor = self
     }
     /// The window has this drawing of the book.

@@ -17,7 +17,7 @@ final class BookCheckPanel: NSPanel {
 @MainActor
 final class BookCheckController: NSObject, NSWindowDelegate {
     let state = BookCheckState()
-    private let workspace: BookWorkspace, checks: BookChecks, bookWindow: NSWindow
+    private let workspace: BookWorkspace, checks: BookChecks, bookWindow: NSWindow, services: WindowServices
     /// Has a mark at each sheet with a problem.
     private let sheets: SheetListModel
     /// What is done in the window with a finding.
@@ -27,8 +27,8 @@ final class BookCheckController: NSObject, NSWindowDelegate {
     /// The page outlines a box.
     private var isOutlining = false
 
-    init(workspace: BookWorkspace, checks: BookChecks, sheets: SheetListModel, bookWindow: NSWindow, isReadOnly: Bool) {
-        (self.workspace, self.checks, self.sheets, self.bookWindow) = (workspace, checks, sheets, bookWindow)
+    init(workspace: BookWorkspace, checks: BookChecks, sheets: SheetListModel, bookWindow: NSWindow, isReadOnly: Bool, _ services: WindowServices) {
+        (self.workspace, self.checks, self.sheets, self.bookWindow, self.services) = (workspace, checks, sheets, bookWindow, services)
         super.init()
         state.canLocate = !isReadOnly
         state.onGo = { [weak self] in self?.go(to: $0) }
@@ -92,13 +92,13 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         // Above the badge that opens it, at the window's lower right.
         let window = bookWindow.frame
         panel.setFrameOrigin(NSPoint(x: window.maxX - panel.frame.width - 16, y: window.minY + 44))
-        if !BookJobs.automated { panel.setFrameAutosaveName("BookCheckPanel") }
+        if let name = services.preferences.frameName("BookCheckPanel") { panel.setFrameAutosaveName(name) }
         self.panel = panel
         return panel
     }
 
     private func go(to item: BookCheckRow.Item) {
-        guard let sheet = item.target, workspace.index(of: sheet) != nil else { QuietChecks.beep(); return }
+        guard let sheet = item.target, workspace.index(of: sheet) != nil else { services.ports.beep(); return }
         goToSheet(sheet)
         outline(item)
     }

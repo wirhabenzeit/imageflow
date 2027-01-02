@@ -12,7 +12,7 @@ final class WebKitAppTests: AppTestCase {
     func testTheTemplatesOfTheLibraryAreReadAndDrawnInWebKit() async throws {
         let engine = WebKitEngine(), pages = engine.makeDeclarationPages()
         XCTAssertFalse(type(of: pages) == type(of: engine.makeHiddenPages()), "What is checked and printed is Chromium's")
-        let templates = AppTemplates(folder.appendingPathComponent("settings", isDirectory: true), engine: engine), found = await templates.current()
+        let templates = AppTemplates(folder.appendingPathComponent("settings", isDirectory: true), engine: engine, caches: services.caches, trash: services.trashTemplate), found = await templates.current()
         XCTAssertFalse(found.isEmpty)
         for template in found { XCTAssertNil(template.unavailable, template.id) }
         XCTAssertTrue(found.allSatisfy { !$0.layouts.isEmpty })

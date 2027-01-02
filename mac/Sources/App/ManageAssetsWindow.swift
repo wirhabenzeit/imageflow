@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowMacViews
 import ImageFlowUI
 import SwiftUI
@@ -22,7 +23,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         let window = ListWindow([.titled, .closable, .miniaturizable, .resizable])
         super.init(window: window)
         (window.title, window.toolbarStyle) = ("Assets", .unified)
-        fillWindow(with: ManageAssetsView(model: model), size: NSSize(width: 900, height: 560), minSize: NSSize(width: 640, height: 320), hasToolbar: true, savedAs: "ManageAssetsWindow", isListed: true)
+        fillWindow(with: ManageAssetsView(model: model), size: NSSize(width: 900, height: 560), minSize: NSSize(width: 640, height: 320), hasToolbar: true, savedAs: book.services.preferences.frameName("ManageAssetsWindow"), isListed: true)
         model.onCommand = { [weak self] in self?.run($0, $1) }
         model.onCancel = { [weak book] in book?.editing.copying?.cancel() }
         model.onTrash = { [weak self] in self?.trash($0) }
@@ -39,8 +40,20 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         if let window, !window.isVisible { stepAside(window) }
         super.showWindow(sender)
         window?.makeKeyAndOrderFront(sender)
-        refresh()
+        follow()
     }
+    /// The assets of the book and what is done with them, for as long as the window is there.
+    private var followers: [Follower] = []
+    private func follow() {
+        end()
+        followers = [Follower(of: { [weak book] in book?.assets }) { [weak self] in if let assets = $0 { self?.show(assets) } },
+                     Follower(of: { [weak book] in (book?.acceptsEdits == true, book?.copying?.text, book?.editing.copying) }) { [weak self] in self?.show($0, progress: $1, isCopying: $2 != nil) }]
+    }
+    private func end() {
+        for follower in followers { follower.end() }
+        followers = []
+    }
+    func windowWillClose(_ notification: Notification) { end() }
     /// That of another book opens beside it, not exactly on it: all of them have one saved frame.
     private func stepAside(_ window: NSWindow) {
         let others = NSApp.windows.filter { $0 !== window && $0 is ListWindow && $0.isVisible }
@@ -55,17 +68,14 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         lookForUnused()
     }
 
-    /// The book, its assets or what is done with them changed.
-    func refresh() {
-        guard let window, window.isVisible, let assets = book.assets else { return }
-        window.subtitle = book.bookWindow.title
+    private func show(_ assets: AssetState) {
+        window?.subtitle = book.bookWindow.title
         model.show(assets.items)
-        model.isEnabled = book.acceptsEdits && book.editing.copying == nil
         lookForUnused()
     }
-    func show(progress: String?) {
+    private func show(_ acceptsEdits: Bool, progress: String?, isCopying: Bool) {
         if model.progress != progress { model.progress = progress }
-        let isEnabled = book.acceptsEdits && progress == nil
+        let isEnabled = acceptsEdits && progress == nil && !isCopying
         if model.isEnabled != isEnabled { model.isEnabled = isEnabled }
     }
     /// What came of a command, which the status bar of the book's window says too.
@@ -95,7 +105,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
     private func trash(_ paths: [String]) {
         guard book.acceptsEdits else { return book.refuseUnsupported() }
         let editing = book.editing
-        let files = paths.compactMap { unused[$0] }, move = Self.trash
+        let files = paths.compactMap { unused[$0] }, move = book.services.trash
         book.begin { [weak self] in
             do {
                 let removed = try await editing.session.remove(unused: files, trash: move), count = removed.files.count
@@ -105,12 +115,6 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
             } catch { self?.book.alertSheet("The files could not be moved to the Trash", detail: error.localizedDescription) }
             self?.lookForUnused()
         }
-    }
-    /// A check has a folder for it, and never the user's Trash.
-    private nonisolated static let trash: @Sendable (URL) throws -> Void = { file in
-        guard CheckMode.isOn else { return try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
-        guard let bin = CheckMode.environment["IMAGEFLOW_TEST_TRASH"] else { throw CocoaError(.featureUnsupported) }
-        try FileManager.default.moveItem(at: file, to: URL(fileURLWithPath: bin).appendingPathComponent(file.lastPathComponent))
     }
     private func run(_ command: AssetCommand, _ items: [AssetItem]) {
         isRunning = true

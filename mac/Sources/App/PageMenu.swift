@@ -11,20 +11,16 @@ import ImageFlowUI
 @MainActor
 final class PageMenu {
     private(set) var menu: NSMenu?
+    private let ports: AppPorts
+
+    init(_ ports: AppPorts) { self.ports = ports }
 
     /// `at`: on the screen, where the click was.
     func show(_ menu: NSMenu, at point: NSPoint) {
         close()
         guard !menu.items.isEmpty else { return }
         self.menu = menu
-        // A check chooses from it, without a menu over what the user is doing.
-        guard !BookJobs.automated else { return }
-        // From the run loop and not in a task: while a menu is open, the main queue then goes on, and with it the book and the page.
-        onRunLoop { [weak self] in
-            guard let self, self.menu === menu else { return }
-            menu.popUp(positioning: nil, at: point, in: nil)
-            if self.menu === menu { self.menu = nil }
-        }
+        ports.popUp(menu, at: point) { [weak self] in if self?.menu === menu { self?.menu = nil } }
     }
     func close() {
         menu?.cancelTracking()
@@ -34,7 +30,7 @@ final class PageMenu {
 
 extension BookWindowController {
     /// The caption of the photo that is selected, for the Inspector and the edit bar.
-    func editCaption() { if let box = inspector.selectedBox { caption.open(box) } else { QuietChecks.beep() } }
+    func editCaption() { if let box = inspector.selectedBox { caption.open(box) } else { ports.beep() } }
 }
 
 /// The menus of the live sheet: the page says what was clicked on, and the entries and what they do are the app's.
@@ -66,7 +62,7 @@ extension BookWindowController {
             let isPhoto = box.kind == "photo", held = book.content(of: place.box, on: place.sheet, page: place.page)
             let asset = held.source.flatMap { self.assets?[AssetKey(isPhoto ? .photo : .text, $0.text)] }
             let content = held.source.map { id in asset.map { AssetSubject($0, hasFile: $0.shownPath != nil) } ?? AssetSubject(kind: isPhoto ? .photo : .text, id: id.text) }
-            let menu = BoxMenu(isPhoto: isPhoto, content: content, canCrop: box.canCrop, program: asset.flatMap(program)?.name, context: AssetCommandContext(acceptsEdits: acceptsEdits))
+            let menu = BoxMenu(isPhoto: isPhoto, content: content, canCrop: box.canCrop, program: asset.flatMap(assetOperations.program)?.name, context: AssetCommandContext(acceptsEdits: acceptsEdits))
             let clicked = ClickedBox(place: place, isPhoto: isPhoto, name: held.label ?? box.id, source: held.source, layout: layout, revision: snapshot.revision)
             editorBridge.pageMenu.show(NSMenu(isPhoto ? "Photo" : "Text", menu.entries { [weak self] in self?.perform($0, clicked) }), at: point)
         }

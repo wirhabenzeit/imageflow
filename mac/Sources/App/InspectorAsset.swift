@@ -13,10 +13,7 @@ final class InspectorAsset {
     private var model: AssetInspectorModel { sections.asset }
     /// The workspace has it.
     private var shown: AssetKey? { book.workspace.selectedAsset }
-    private func show(_ asset: AssetKey?) {
-        book.workspace.select(asset: asset)
-        book.readUnsettledPanels()
-    }
+    private func show(_ asset: AssetKey?) { book.workspace.select(asset: asset) }
     /// An answer that a later question has overtaken is not shown.
     private var asked = 0
 
@@ -46,7 +43,7 @@ final class InspectorAsset {
         show(nil)
         model.show(nil)
     }
-    /// The assets are others, or the book can or cannot be edited now.
+    /// The assets are others, or the book can or cannot be edited now (`InspectorController.followers`).
     func refresh() {
         guard let shown else { return }
         let assets = book.assetSource
@@ -75,14 +72,14 @@ final class InspectorAsset {
     }
     private func act(_ action: AssetInspectorModel.Action, on item: AssetItem) {
         switch action {
-        case .quickLook: if !book.assetStrip.quickLook(id: item.source) { QuietChecks.beep() }
-        case .edit: book.editText(item.source)
+        case .quickLook: if !book.assetStrip.quickLook(id: item.source) { book.ports.beep() }
+        case .edit: book.assetOperations.editText(item.source)
         case .openInProgram:
-            if let text = book.assets?[item.id], let problem = book.openText(text) { book.alertSheet(problem, detail: nil) }
-        case .locate: book.locateAsset(kind: item.kind, id: item.source)
-        case .copy: book.copyIntoBook([item.id.text])
-        case .refresh: book.refreshFromLightroom([item.source])
-        case .showInLibrary: if item.provider == .photos { book.showInPhotos([item.source]) } else { book.showInLightroom(photoIDs: [item.source]) }
+            if let text = book.assets?[item.id], let problem = book.assetOperations.openText(text) { book.alertSheet(problem, detail: nil) }
+        case .locate: book.assetOperations.locateAsset(kind: item.kind, id: item.source)
+        case .copy: book.assetOperations.copyIntoBook([item.id.text])
+        case .refresh: book.assetOperations.refreshFromLightroom([item.source])
+        case .showInLibrary: if item.provider == .photos { book.assetOperations.showInPhotos([item.source]) } else { book.assetOperations.showInLightroom(photoIDs: [item.source]) }
         }
     }
 }

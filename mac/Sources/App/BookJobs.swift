@@ -15,11 +15,10 @@ import UniformTypeIdentifiers
 final class BookJobs: NSObject, NSMenuItemValidation {
     private unowned let host: BookWindowController
     private let workspace: BookWorkspace, exports: BookExports, checks: BookChecks, bookWindow: NSWindow
-    /// UI checks never open panels or alerts that would wait for a person.
-    static let automated = CheckMode.isOn
 
     init(host: BookWindowController, workspace: BookWorkspace, editing: BookEditing, bookWindow: NSWindow) {
         (self.host, self.workspace, self.exports, self.checks, self.bookWindow) = (host, workspace, editing.exports, editing.checks, bookWindow)
+        asksAboutProblems = host.ports.isAttended
         super.init()
     }
 
@@ -49,7 +48,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
 
     /// Asks where to save a design proof and how (or uses `preset`, which a check passes), and makes it.
     func exportProof(to preset: URL? = nil) {
-        guard canExport(cover: false) else { QuietChecks.beep(); return }
+        guard canExport(cover: false) else { host.ports.beep(); return }
         let options = ProofOptionsState(proofChoices, hasCover: info?.hasCover == true)
         func begin(_ url: URL) {
             proofChoices = options.choices
@@ -61,43 +60,34 @@ final class BookJobs: NSObject, NSMenuItemValidation {
         accessory.setFrameSize(accessory.fittingSize)
         askForPlace("Export Proof", " - Proof", accessory, then: begin)
     }
-    /// The choices made last. Checks have none of the user's, and leave them alone.
+    /// The choices made last.
     var proofChoices: ProofChoices {
-        get { Self.automated ? Self.proofChoicesOfChecks : ProofChoices(.standard) }
-        set { if Self.automated { Self.proofChoicesOfChecks = newValue } else { newValue.save(to: .standard) } }
+        get { ProofChoices(host.services.preferences) }
+        set { newValue.save(to: host.services.preferences) }
     }
-    private static var proofChoicesOfChecks = ProofChoices()
 
     /// Asks where to save (or uses `preset`, which a check passes) and starts the export.
     func export(cover: Bool = false, to preset: URL? = nil) {
-        guard canExport(cover: cover) else { QuietChecks.beep(); return }
+        guard canExport(cover: cover) else { host.ports.beep(); return }
         let kind = cover ? BookExports.Kind.cover : .content
         if let preset { return begin(kind, to: preset) }
         askForPlace(cover ? "Export Cover PDF" : "Export PDF", cover ? " - Cover" : "") { [weak self] in self?.begin(kind, to: $0) }
     }
     private func askForPlace(_ title: String, _ suffix: String, _ accessory: NSView? = nil, then begin: @escaping (URL) -> Void) {
-        let panel = NSSavePanel()
-        panel.title = title
-        panel.prompt = "Export"
-        panel.allowedContentTypes = [.pdf]
-        panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-        panel.nameFieldStringValue = self.title.replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression) + suffix + ".pdf"
-        panel.accessoryView = accessory
-        panel.beginSheetModal(for: bookWindow) { response in
-            guard response == .OK, let url = panel.url else { return }
-            MainActor.assumeIsolated { begin(url) }
-        }
+        let name = self.title.replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression) + suffix + ".pdf"
+        host.ports.choosePlace(.init(purpose: .exportPDF, title: title, prompt: "Export", name: name, types: [.pdf], folder: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first, accessory: accessory),
+                               on: bookWindow) { if let url = $0 { begin(url) } }
     }
 
     private func begin(_ kind: BookExports.Kind, to place: URL) {
         // The window may have been closed while it asked for the place.
         guard host.isBookOpen else { return }
-        let asks = !Self.automated || asksInChecks, isProof = if case .proof = kind { true } else { false }
+        let asks = asksAboutProblems, isProof = if case .proof = kind { true } else { false }
         // Nobody would answer for a window that is gone.
         let review = { [weak self] (errors: [RenderFinding]) async -> Bool in await self?.mayExport(errors) ?? false }
         guard exports.begin(kind, to: place, review: asks ? review : nil, ended: { [weak self] in self?.finish($0, isProof: isProof) }) else {
             // Another window was quicker.
-            QuietChecks.beep()
+            host.ports.beep()
             return host.report("This book is being exported already. Export it again when that is done.")
         }
         (exporting, lastOutcome) = (true, "")
@@ -105,8 +95,8 @@ final class BookJobs: NSObject, NSMenuItemValidation {
 
     /// The question on show, whether to save a PDF with problems.
     let question = ExportQuestion()
-    /// Nobody would answer in most checks: the PDF is saved then.
-    var asksInChecks = false
+    /// Where nobody would answer the PDF is saved.
+    var asksAboutProblems: Bool
 
     /// Asks the user whether to save a PDF with these errors.
     private func mayExport(_ errors: [RenderFinding]) async -> Bool {
@@ -125,12 +115,11 @@ final class BookJobs: NSObject, NSMenuItemValidation {
         case .failed(let message):
             lastOutcome = "failed:" + message
             host.report("Export failed: " + message)
-            guard !Self.automated else { return }
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "The PDF could not be exported"
             alert.informativeText = message
-            alert.beginSheetModal(for: bookWindow)
+            host.ports.showNews(alert, on: bookWindow)
         }
     }
 
@@ -148,7 +137,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
             do { try await check.value } catch is CancellationError {} catch {
                 guard let self, host.isBookOpen else { return }
                 host.report("The book was not checked: " + error.localizedDescription)
-                if !Self.automated { host.alertSheet("The book was not checked", detail: error.localizedDescription) }
+                if host.ports.isAttended { host.alertSheet("The book was not checked", detail: error.localizedDescription) }
             }
         }
     }

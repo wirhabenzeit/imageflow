@@ -11,6 +11,9 @@ public extension HiddenPageResponse {
     }
 }
 
+/// Changes what the pages of a book are answered (the address, and the answer if there is one), for a host that tries them.
+public typealias PageAnswerFilter = @Sendable (String, HiddenPageResponse?) -> HiddenPageResponse?
+
 extension SwiftPages: PreviewSource {
     public var pages: HiddenPageHost { previews }
     public func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String]) {
@@ -18,38 +21,19 @@ extension SwiftPages: PreviewSource {
         return (url, sites.among(book.network))
     }
     public func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse { try await answer(url, upload) }
-    public var answer: HiddenPageAnswer? { Self.answer(server) }
+    public var answer: HiddenPageAnswer? { Self.answer(server, changing) }
 
     /// What a hidden page asks for.
     public func answer(_ url: String, _ upload: HiddenPageUpload? = nil) async throws -> HiddenPageResponse {
-        let answer = Self.answer(server)
+        let answer = Self.answer(server, changing)
         // Not on the main thread: it may read or write a file.
         return try await Task.detached(priority: .userInitiated) { try await answer(url, upload) }.value
     }
-    private static func answer(_ server: BookPageServer) -> HiddenPageAnswer {
+    private static func answer(_ server: BookPageServer, _ changing: PageAnswerFilter?) -> HiddenPageAnswer {
         { url, upload in
-            let answer = await server.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) })
-            guard let response = TestPages.changed(url, answer.map(HiddenPageResponse.init)) else { throw EditorError("The page has no such resource.") }
+            let answer = await server.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) }).map(HiddenPageResponse.init)
+            guard let response = changing.map({ $0(url, answer) }) ?? answer else { throw EditorError("The page has no such resource.") }
             return response
-        }
-    }
-}
-
-/// What a check changes of the pages of a book (mac/Tests/AppTests): they come without their security policies, and with the script in the file `IMAGEFLOW_TEST_PROBE`
-/// for their workers, so that only the app's own filter is left to refuse something.
-public enum TestPages {
-    /// Read once, as the app starts.
-    public static let probe: String? = {
-        CheckMode.isOn ? CheckMode.environment["IMAGEFLOW_TEST_PROBE"] : nil
-    }()
-    public static func changed(_ url: String, _ response: HiddenPageResponse?, probe: String? = probe) -> HiddenPageResponse? {
-        guard let probe else { return response }
-        if url.contains("/template/probe.js?") { return HiddenPageResponse(status: 200, headers: ["content-type": "text/javascript"], file: probe) }
-        guard let response else { return nil }
-        let headers = response.headers.filter { $0.key != "content-security-policy" }
-        switch response.body {
-        case .data(let data): return HiddenPageResponse(status: response.status, headers: headers, body: data)
-        case .file(let file): return HiddenPageResponse(status: response.status, headers: headers, file: file)
         }
     }
 }

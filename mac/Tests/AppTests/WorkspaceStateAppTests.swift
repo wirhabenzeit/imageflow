@@ -162,9 +162,9 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
             try await select("coast", in: book)
             let count = ids(book).count, sheet = try XCTUnwrap(ids(book).firstIndex(of: "coast"))
             // As another window whose page takes its time.
-            var slow = BookObserver()
+            var slow = BookParticipant()
             slow.settlePage = { try? await Task.sleep(for: .milliseconds(500)); return nil }
-            let other = book.editing.observe(slow)
+            let other = book.editing.observe(as: slow) { _ in }
             book.ask(command, sheet)
             try await Task.sleep(for: .milliseconds(100))
             try choose("weather", book)
@@ -216,7 +216,8 @@ final class WorkspaceStateAppTests: DrawnBookTestCase {
         two.sidebar.setMode(.compact)
         for book in [one, two] { try await quiet(book) }
 
-        func readings(_ book: BookWindowController) -> [WorkspacePanel: Int] { Dictionary(uniqueKeysWithValues: WorkspacePanel.allCases.map { ($0, book.workspace.readings(of: $0)) }) }
+        // But the list of sheets, which has every one of them and is read after each edit.
+        func readings(_ book: BookWindowController) -> [WorkspacePanel: Int] { Dictionary(uniqueKeysWithValues: WorkspacePanel.allCases.filter { $0 != .sheets }.map { ($0, book.workspace.readings(of: $0)) }) }
         func align(_ value: String, in book: BookWindowController) async throws {
             book.begin { await document.editing.edit([.setParameter(ParameterAddress(sheet: "settlements", page: .left, key: "align"), to: .string(value))], label: "Alignment", basedOn: book.workspace.shownSheets?.revision) }
             await document.editing.whenDone()
