@@ -31,9 +31,8 @@
 .studio .pc-segmented button { flex: 1; white-space: nowrap; }
 .studio .pc-segmented { padding: 2px; gap: 1px; border: 1px solid #00000005; border-radius: 6px; background: var(--segment-surface); }
 .studio .pc-segmented button { min-height: 22px; padding: 2px var(--space-control); border: 0; border-radius: 4px; background: transparent; box-shadow: none; font-size: var(--type-caption); font-weight: 400; }
-.studio .pc-segmented button[aria-selected="true"],
 .studio .pc-segmented button[aria-checked="true"] { background: var(--segment-selected); color: var(--text); box-shadow: 0 1px 3px #0000001a, 0 0 0 1px #00000005; font-weight: 500; }
-.studio .pc-segmented button:hover:not(:disabled):not([aria-selected="true"]):not([aria-checked="true"]) { background: var(--segment-hover); }
+.studio .pc-segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: var(--segment-hover); }
 
 /* The number and its unit share one hit area and focus ring. Reserve enough space for a
    decimal value so ordinary slider movements don't shift the controls next to it. */

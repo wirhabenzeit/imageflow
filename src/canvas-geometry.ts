@@ -23,8 +23,7 @@ function restingOrigin(element: HTMLElement, ancestor: HTMLElement): { x: number
 
 /**
  * Reads every laid-out `.canvas-sheet-frame` inside `stage` in `stage`-relative resting CSS pixels.
- * Walking `offsetParent` yields layout positions unaffected by Web Animations API reorder transforms;
- * `.stage` and its CSS Grid already apply `--canvas-zoom` and `--canvas-columns`.
+ * Walking `offsetParent` yields layout positions unaffected by any transform on the frame.
  */
 export function measureStageSheets(stage: HTMLElement | null, defaultWidthMm: number, defaultHeightMm: number,
   coverWidthMm?: number, coverHeightMm?: number): StageSheetRect[] {

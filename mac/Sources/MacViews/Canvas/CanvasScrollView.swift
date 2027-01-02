@@ -52,7 +52,7 @@ public final class CanvasScrollView: NSScrollView {
         configure()
     }
 
-    /// The grey around the sheets, as in Electron (`--canvas-surface` of src/theme.css). The system's colour for this is as light as a
+    /// The grey around the sheets, as in Electron (#dedede light, #1e1e1e dark). The system's colour for this is as light as a
     /// page on newer systems, so a page with a light background had no visible edge.
     public static let surface = NSColor(name: nil) { @Sendable appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua

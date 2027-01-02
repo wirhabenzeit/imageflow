@@ -19,21 +19,6 @@ body { margin: 0; }
 .book-frame-pending { opacity: .01; }
 /* The previous revision, beneath the one just shown until that has painted. */
 .book-frame.book-frame-pending.book-frame-retiring { opacity: 1; visibility: visible; }
-.canvas { position: absolute; inset: 0; overflow: auto; overflow-anchor: none; background: var(--canvas-surface); container-type: size; }
-/* Page outlines carry selection; the pane only needs a quiet keyboard-focus edge. Clicks there select boxes and
-   spreads, never text: a double click would otherwise paint the browser's text highlight over the whole spread. */
-.canvas { outline: none; user-select: none; -webkit-user-select: none; }
-.canvas :is(input, textarea, [contenteditable]:not([contenteditable="false"])) { user-select: text; -webkit-user-select: text; }
-.canvas:focus-visible:not([data-pointer-focus]) { outline: 1px solid var(--edge); outline-offset: -1px; }
-.canvas:not(:has(.stage)) { display: grid; place-items: center; }
-/* Host CSS Grid main canvas: each sheet reserves its own aspect ratio, labels stay in normal flow above each
-   sheet, and resizing, zooming or changing grid columns never stretches labels or gaps. */
-.stage { --canvas-fit-width: round(down, min(100cqw, calc((100cqh - 64px) * var(--aspect, 100) + 64px)), 1px);
-  position: relative; margin: 0 auto; width: calc(var(--canvas-fit-width) * var(--canvas-zoom, 1)); cursor: default;
-  display: grid; grid-template-columns: repeat(var(--canvas-columns, 1), minmax(0, 1fr));
-  align-items: start; justify-items: center; gap: 20px 32px; padding: 12px 32px 40px; }
-.canvas-sheet { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
-.canvas-sheet-frame { position: relative; width: 100%; aspect-ratio: var(--sheet-aspect, 1); box-shadow: 0 6px 28px #0004; background: #fff; }
 .canvas-live-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; background: transparent; z-index: 1; }
 .canvas-live-frame-pending { opacity: .01; z-index: 0; }
 .sheet-hover,
@@ -148,8 +133,6 @@ body { margin: 0; }
 .ee-warnings ul { margin: 4px 0 0; padding-left: 18px; }
 .pc-file select { flex: 1; min-width: 0; }
 .studio .pc-file button { flex: none; }
-
-.canvas { scrollbar-gutter: stable; background: var(--canvas-surface); }
 
 /* The same small control family in popovers and dialogs. */
 .studio :is(.ep-close, .link) { box-shadow: none; }

@@ -1,18 +1,17 @@
 /* The page of the sheet editor. The app lays it out at the sheet's size and draws everything around it (docs/development/
-   native/pages-and-editor.md, "The live sheet"), so the one sheet is the whole stage: no zoom, no scroll, no panels, none of the chrome that
-   styles.css gives the editor's canvas of many sheets. The frame fills the page, and the sheet's own marks stay out of
-   the app's way. */
+   native/pages-and-editor.md, "The live sheet"), so the one sheet fills the viewport: no zoom, no scroll, no panels. The
+   frame fills the page, and the sheet's own marks stay out of the app's way. */
 html, body, #root, .sheet-editor { width: 100vw; height: 100vh; margin: 0; overflow: hidden; background: #fff; }
 
-/* The shell is the sheet's place, nothing else; the app focuses it for the keys. */
+/* The shell is the sheet's place, nothing else; the app focuses it for the keys. Clicks select boxes and spreads, never
+   text: a double click would otherwise paint the browser's text highlight over the whole spread. */
 .sheet-editor { display: block; min-width: 0; min-height: 0; }
-.sheet-editor .canvas { position: absolute; inset: 0; overflow: hidden; background: #fff; }
-.sheet-editor .canvas:focus-visible { outline: none; }
-.sheet-editor .stage { position: absolute; inset: 0; display: block; margin: 0; padding: 0; border: 0; gap: 0;
-  max-width: none; grid-template: none; overflow: hidden; }
-.sheet-editor .canvas-sheet { position: absolute; inset: 0; display: block; margin: 0; padding: 0; gap: 0; }
-.sheet-editor .canvas-sheet-frame { position: absolute; inset: 0; max-width: none; max-height: none;
-  aspect-ratio: auto; margin: 0; box-shadow: none; background: #fff; }
+.sheet-editor .canvas { position: absolute; inset: 0; overflow: hidden; background: #fff; outline: none;
+  user-select: none; -webkit-user-select: none; }
+.sheet-editor .canvas :is(input, textarea, [contenteditable]:not([contenteditable="false"])) { user-select: text; -webkit-user-select: text; }
+.sheet-editor .stage { position: absolute; inset: 0; overflow: hidden; cursor: default; }
+.sheet-editor .canvas-sheet { position: absolute; inset: 0; }
+.sheet-editor .canvas-sheet-frame { position: absolute; inset: 0; background: #fff; }
 
 /* What the page draws over the sheet for an editor that opens on it is hidden: the app outlines what is being edited itself (event `edited`), twice as thick at every zoom, and
    an editor over a full-bleed photo casts no shadow across the gutter. */
