@@ -38,7 +38,7 @@ agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private
 ```
 
 - `AgentHelper` is the helper, a SwiftPM package of its own, so that the MCP Swift SDK and what it depends on stay out of the app. `Package.swift` names the
-  SDK's exact version, `Package.resolved` those of the others; `mac/build.sh` builds with these, and puts the licences into `Resources/licenses`. Of the packages it resolves, swift-log, swift-system, swift-crypto (Apple's CryptoKit here) and Yams with libyaml are linked, and swift-nio, swift-atomics, swift-collections and swift-asn1 are not. It answers `initialize`,
+  SDK's exact version, `Package.resolved` those of the others; the target `ImageFlowAgentHelper` of the Xcode project builds with these, and the licences go into `Resources/licenses`. Of the packages it resolves, swift-log, swift-system, swift-crypto (Apple's CryptoKit here) and Yams with libyaml are linked, and swift-nio, swift-atomics, swift-collections and swift-asn1 are not. It answers `initialize`,
   `tools/list` and the skills by itself, also while the app is closed, and connects for each call.
 - `Sources/AgentLink` (`ImageFlowAgentLink`) is both ends of the connection, without AppKit. The connection file and the messages are those of the Electron app:
   bridges of the Electron app reach this app too, and the helper that one. Once connected, the helper serves the tools as the app describes them, and

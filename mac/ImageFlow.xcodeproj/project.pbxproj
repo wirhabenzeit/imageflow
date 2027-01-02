@@ -11,18 +11,51 @@
 			isa = PBXAggregateTarget;
 			buildConfigurationList = 1F1000000000000000000022 /* Build configuration list for PBXAggregateTarget "Prepare" */;
 			buildPhases = (
-				1F1000000000000000000023 /* CEF, Sparkle and generated sources */,
+				1F1000000000000000000023 /* CEF and Sparkle */,
+				1F1000000000000000000740 /* Generated sources are up to date */,
 			);
 			dependencies = (
 			);
 			name = Prepare;
 			productName = Prepare;
 		};
+		1F1000000000000000000750 /* ImageFlowAgentHelper */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = 1F1000000000000000000751 /* Build configuration list for PBXAggregateTarget "ImageFlowAgentHelper" */;
+			buildPhases = (
+				1F1000000000000000000741 /* Build the agent helper */,
+			);
+			dependencies = (
+			);
+			name = ImageFlowAgentHelper;
+			productName = ImageFlowAgentHelper;
+		};
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
 		1F1000000000000000000018 /* ImageFlowModules in Frameworks */ = {isa = PBXBuildFile; productRef = 1F1000000000000000000017 /* ImageFlowModules */; };
 		1F1000000000000000000099 /* ImageFlowThumbnail.appex in Embed the thumbnail extension */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000091 /* ImageFlowThumbnail.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		1F1000000000000000000202 /* libImageFlowCEFHelper.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000008B /* libImageFlowCEFHelper.a */; };
+		1F1000000000000000000204 /* ImageFlow Helper.app in Embed Chromium, its helpers and Sparkle */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000020E /* ImageFlow Helper.app */; };
+		1F1000000000000000000302 /* libImageFlowCEFHelper.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000008B /* libImageFlowCEFHelper.a */; };
+		1F1000000000000000000304 /* ImageFlow Helper (GPU).app in Embed Chromium, its helpers and Sparkle */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000030E /* ImageFlow Helper (GPU).app */; };
+		1F1000000000000000000402 /* libImageFlowCEFHelper.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000008B /* libImageFlowCEFHelper.a */; };
+		1F1000000000000000000404 /* ImageFlow Helper (Renderer).app in Embed Chromium, its helpers and Sparkle */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000040E /* ImageFlow Helper (Renderer).app */; };
+		1F1000000000000000000502 /* libImageFlowCEFHelper.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000008B /* libImageFlowCEFHelper.a */; };
+		1F1000000000000000000504 /* ImageFlow Helper (Plugin).app in Embed Chromium, its helpers and Sparkle */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000050E /* ImageFlow Helper (Plugin).app */; };
+		1F1000000000000000000602 /* libImageFlowCEFHelper.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000008B /* libImageFlowCEFHelper.a */; };
+		1F1000000000000000000604 /* ImageFlow Helper (Alerts).app in Embed Chromium, its helpers and Sparkle */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000060E /* ImageFlow Helper (Alerts).app */; };
+		1F1000000000000000000702 /* Chromium Embedded Framework.framework in Embed Chromium, its helpers and Sparkle */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000701 /* Chromium Embedded Framework.framework */; };
+		1F1000000000000000000704 /* Sparkle.framework in Embed Chromium, its helpers and Sparkle */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000703 /* Sparkle.framework */; };
+		1F1000000000000000000711 /* ImageFlow.icns in Resources */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000710 /* ImageFlow.icns */; };
+		1F1000000000000000000713 /* ImageFlowBook.icns in Resources */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000712 /* ImageFlowBook.icns */; };
+		1F1000000000000000000715 /* ImageFlowTemplate.icns in Resources */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000714 /* ImageFlowTemplate.icns */; };
+		1F1000000000000000000717 /* Assets.car in Resources */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000716 /* Assets.car */; };
+		1F1000000000000000000719 /* ImageFlow.lrplugin in Resources */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000718 /* ImageFlow.lrplugin */; };
+		1F100000000000000000071B /* skills in Resources */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000071A /* skills */; };
+		1F100000000000000000071D /* template-api.json in What agents and Claude Desktop are offered */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000071C /* template-api.json */; };
+		1F100000000000000000071F /* extension-icon.png in What agents and Claude Desktop are offered */ = {isa = PBXBuildFile; fileRef = 1F100000000000000000071E /* extension-icon.png */; };
+		1F1000000000000000000721 /* imageflow-mcp in The program agents start */ = {isa = PBXBuildFile; fileRef = 1F1000000000000000000720 /* imageflow-mcp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -47,19 +80,90 @@
 			remoteGlobalIDString = 1F1000000000000000000013;
 			remoteInfo = Prepare;
 		};
-		1F1000000000000000000086 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 1F100000000000000000000B /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 1F1000000000000000000080;
-			remoteInfo = ImageFlowCEFHelper;
-		};
+
 		1F100000000000000000009B /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 1F100000000000000000000B /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 1F1000000000000000000090;
 			remoteInfo = ImageFlowThumbnail;
+		};
+		1F1000000000000000000209 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000080;
+			remoteInfo = "ImageFlowCEFHelper";
+		};
+		1F100000000000000000020B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000200;
+			remoteInfo = "ImageFlow Helper";
+		};
+		1F1000000000000000000309 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000080;
+			remoteInfo = "ImageFlowCEFHelper";
+		};
+		1F100000000000000000030B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000300;
+			remoteInfo = "ImageFlow Helper (GPU)";
+		};
+		1F1000000000000000000409 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000080;
+			remoteInfo = "ImageFlowCEFHelper";
+		};
+		1F100000000000000000040B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000400;
+			remoteInfo = "ImageFlow Helper (Renderer)";
+		};
+		1F1000000000000000000509 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000080;
+			remoteInfo = "ImageFlowCEFHelper";
+		};
+		1F100000000000000000050B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000500;
+			remoteInfo = "ImageFlow Helper (Plugin)";
+		};
+		1F1000000000000000000609 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000080;
+			remoteInfo = "ImageFlowCEFHelper";
+		};
+		1F100000000000000000060B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000600;
+			remoteInfo = "ImageFlow Helper (Alerts)";
+		};
+		1F1000000000000000000755 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1F100000000000000000000B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1F1000000000000000000750;
+			remoteInfo = "ImageFlowAgentHelper";
 		};
 /* End PBXContainerItemProxy section */
 
@@ -73,6 +177,46 @@
 				1F1000000000000000000099 /* ImageFlowThumbnail.appex in Embed the thumbnail extension */,
 			);
 			name = "Embed the thumbnail extension";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F1000000000000000000730 /* Embed Chromium, its helpers and Sparkle */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				1F1000000000000000000204 /* ImageFlow Helper.app in Embed Chromium, its helpers and Sparkle */,
+				1F1000000000000000000304 /* ImageFlow Helper (GPU).app in Embed Chromium, its helpers and Sparkle */,
+				1F1000000000000000000404 /* ImageFlow Helper (Renderer).app in Embed Chromium, its helpers and Sparkle */,
+				1F1000000000000000000504 /* ImageFlow Helper (Plugin).app in Embed Chromium, its helpers and Sparkle */,
+				1F1000000000000000000604 /* ImageFlow Helper (Alerts).app in Embed Chromium, its helpers and Sparkle */,
+				1F1000000000000000000702 /* Chromium Embedded Framework.framework in Embed Chromium, its helpers and Sparkle */,
+				1F1000000000000000000704 /* Sparkle.framework in Embed Chromium, its helpers and Sparkle */,
+			);
+			name = "Embed Chromium, its helpers and Sparkle";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F1000000000000000000731 /* What agents and Claude Desktop are offered */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "agents";
+			dstSubfolderSpec = 7;
+			files = (
+				1F100000000000000000071D /* template-api.json in What agents and Claude Desktop are offered */,
+				1F100000000000000000071F /* extension-icon.png in What agents and Claude Desktop are offered */,
+			);
+			name = "What agents and Claude Desktop are offered";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F1000000000000000000732 /* The program agents start */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "Contents/Helpers";
+			dstSubfolderSpec = 1;
+			files = (
+				1F1000000000000000000721 /* imageflow-mcp in The program agents start */,
+			);
+			name = "The program agents start";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -90,11 +234,28 @@
 		1F1000000000000000000065 /* ImageFlow.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = ImageFlow.xctestplan; sourceTree = "<group>"; };
 		1F100000000000000000007A /* ImageFlowAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ImageFlowAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F100000000000000000007B /* ImageFlowMac */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = ImageFlowMac; path = .; sourceTree = "<group>"; };
-		1F100000000000000000008B /* ImageFlow Helper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "ImageFlow Helper"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F100000000000000000008B /* libImageFlowCEFHelper.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libImageFlowCEFHelper.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F100000000000000000008C /* CEFHelper.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CEFHelper.xcconfig; sourceTree = "<group>"; };
 		1F1000000000000000000091 /* ImageFlowThumbnail.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ImageFlowThumbnail.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		1F1000000000000000000092 /* ThumbnailExtension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ThumbnailExtension.xcconfig; sourceTree = "<group>"; };
 		1F10000000000000000000AA /* AppTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppTests.xcconfig; sourceTree = "<group>"; };
+		1F10000000000000000000AB /* CEFHelperCode.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CEFHelperCode.xcconfig; sourceTree = "<group>"; };
+		1F100000000000000000020E /* ImageFlow Helper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ImageFlow Helper.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F100000000000000000030E /* ImageFlow Helper (GPU).app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ImageFlow Helper (GPU).app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F100000000000000000040E /* ImageFlow Helper (Renderer).app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ImageFlow Helper (Renderer).app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F100000000000000000050E /* ImageFlow Helper (Plugin).app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ImageFlow Helper (Plugin).app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F100000000000000000060E /* ImageFlow Helper (Alerts).app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ImageFlow Helper (Alerts).app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1F1000000000000000000701 /* Chromium Embedded Framework.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Chromium Embedded Framework.framework"; path = "../.build/cef/for-app/Chromium Embedded Framework.framework"; sourceTree = SOURCE_ROOT; };
+		1F1000000000000000000703 /* Sparkle.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Sparkle.framework"; path = "../.build/sparkle/for-app/Sparkle.framework"; sourceTree = SOURCE_ROOT; };
+		1F1000000000000000000710 /* ImageFlow.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "ImageFlow.icns"; path = "../resources/ImageFlow.icns"; sourceTree = SOURCE_ROOT; };
+		1F1000000000000000000712 /* ImageFlowBook.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "ImageFlowBook.icns"; path = "../resources/ImageFlowBook.icns"; sourceTree = SOURCE_ROOT; };
+		1F1000000000000000000714 /* ImageFlowTemplate.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "ImageFlowTemplate.icns"; path = "../resources/ImageFlowTemplate.icns"; sourceTree = SOURCE_ROOT; };
+		1F1000000000000000000716 /* Assets.car */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Assets.car"; path = "../resources/Assets.car"; sourceTree = SOURCE_ROOT; };
+		1F1000000000000000000718 /* ImageFlow.lrplugin */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "ImageFlow.lrplugin"; path = "../resources/ImageFlow.lrplugin"; sourceTree = SOURCE_ROOT; };
+		1F100000000000000000071A /* skills */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "skills"; path = "../skills"; sourceTree = SOURCE_ROOT; };
+		1F100000000000000000071C /* template-api.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "template-api.json"; path = "Sources/Agents/Resources/template-api.json"; sourceTree = SOURCE_ROOT; };
+		1F100000000000000000071E /* extension-icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "extension-icon.png"; path = "../resources/extension-icon.png"; sourceTree = SOURCE_ROOT; };
+		1F1000000000000000000720 /* imageflow-mcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; name = "imageflow-mcp"; path = "AgentHelper/imageflow-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -103,7 +264,9 @@
 			membershipExceptions = (
 				CEF/EditorContext.inc,
 				CEF/Guard.inc,
+				"CEF/Helper-Info.plist",
 				CEF/Helper.mm,
+				CEF/HelperApp.c,
 				CEF/HiddenPage.inc,
 				CEF/Outside.inc,
 				CEF/Popups.inc,
@@ -127,6 +290,41 @@
 			);
 			target = 1F1000000000000000000079 /* ImageFlowAppTests */;
 		};
+		1F100000000000000000020C /* Exceptions for "Editor" folder in "ImageFlow Helper" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				CEF/HelperApp.c,
+			);
+			target = 1F1000000000000000000200 /* ImageFlow Helper */;
+		};
+		1F100000000000000000030C /* Exceptions for "Editor" folder in "ImageFlow Helper (GPU)" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				CEF/HelperApp.c,
+			);
+			target = 1F1000000000000000000300 /* ImageFlow Helper (GPU) */;
+		};
+		1F100000000000000000040C /* Exceptions for "Editor" folder in "ImageFlow Helper (Renderer)" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				CEF/HelperApp.c,
+			);
+			target = 1F1000000000000000000400 /* ImageFlow Helper (Renderer) */;
+		};
+		1F100000000000000000050C /* Exceptions for "Editor" folder in "ImageFlow Helper (Plugin)" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				CEF/HelperApp.c,
+			);
+			target = 1F1000000000000000000500 /* ImageFlow Helper (Plugin) */;
+		};
+		1F100000000000000000060C /* Exceptions for "Editor" folder in "ImageFlow Helper (Alerts)" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				CEF/HelperApp.c,
+			);
+			target = 1F1000000000000000000600 /* ImageFlow Helper (Alerts) */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -140,6 +338,11 @@
 			exceptions = (
 				1F100000000000000000000A /* Exceptions for "Editor" folder in "ImageFlow" target */,
 				1F100000000000000000008D /* Exceptions for "Editor" folder in "ImageFlowCEFHelper" target */,
+				1F100000000000000000020C /* Exceptions for "Editor" folder in "ImageFlow Helper" target */,
+				1F100000000000000000030C /* Exceptions for "Editor" folder in "ImageFlow Helper (GPU)" target */,
+				1F100000000000000000040C /* Exceptions for "Editor" folder in "ImageFlow Helper (Renderer)" target */,
+				1F100000000000000000050C /* Exceptions for "Editor" folder in "ImageFlow Helper (Plugin)" target */,
+				1F100000000000000000060C /* Exceptions for "Editor" folder in "ImageFlow Helper (Alerts)" target */,
 			);
 			path = Editor;
 			sourceTree = "<group>";
@@ -200,6 +403,46 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1F100000000000000000020D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1F1000000000000000000202 /* libImageFlowCEFHelper.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F100000000000000000030D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1F1000000000000000000302 /* libImageFlowCEFHelper.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F100000000000000000040D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1F1000000000000000000402 /* libImageFlowCEFHelper.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F100000000000000000050D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1F1000000000000000000502 /* libImageFlowCEFHelper.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F100000000000000000060D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1F1000000000000000000602 /* libImageFlowCEFHelper.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -209,6 +452,7 @@
 				1F100000000000000000001F /* App sources */,
 				1F100000000000000000007B /* ImageFlowMac */,
 				1F1000000000000000000078 /* AppTests */,
+				1F1000000000000000000760 /* In the bundle */,
 				1F1000000000000000000060 /* Config */,
 				1F1000000000000000000065 /* ImageFlow.xctestplan */,
 				1F100000000000000000000F /* Info.plist */,
@@ -223,8 +467,14 @@
 			isa = PBXGroup;
 			children = (
 				1F100000000000000000000E /* ImageFlow.app */,
+				1F1000000000000000000720 /* imageflow-mcp */,
 				1F100000000000000000007A /* ImageFlowAppTests.xctest */,
-				1F100000000000000000008B /* ImageFlow Helper */,
+				1F100000000000000000008B /* libImageFlowCEFHelper.a */,
+				1F100000000000000000020E /* ImageFlow Helper.app */,
+				1F100000000000000000030E /* ImageFlow Helper (GPU).app */,
+				1F100000000000000000040E /* ImageFlow Helper (Renderer).app */,
+				1F100000000000000000050E /* ImageFlow Helper (Plugin).app */,
+				1F100000000000000000060E /* ImageFlow Helper (Alerts).app */,
 				1F1000000000000000000091 /* ImageFlowThumbnail.appex */,
 			);
 			name = Products;
@@ -249,12 +499,30 @@
 				1F10000000000000000000AA /* AppTests.xcconfig */,
 				1F1000000000000000000061 /* Base.xcconfig */,
 				1F100000000000000000008C /* CEFHelper.xcconfig */,
+				1F10000000000000000000AB /* CEFHelperCode.xcconfig */,
 				1F1000000000000000000062 /* Debug.xcconfig */,
 				1F1000000000000000000063 /* Profile.xcconfig */,
 				1F1000000000000000000064 /* Release.xcconfig */,
 				1F1000000000000000000092 /* ThumbnailExtension.xcconfig */,
 			);
 			path = Config;
+			sourceTree = "<group>";
+		};
+		1F1000000000000000000760 /* In the bundle */ = {
+			isa = PBXGroup;
+			children = (
+				1F1000000000000000000710 /* ImageFlow.icns */,
+				1F1000000000000000000712 /* ImageFlowBook.icns */,
+				1F1000000000000000000714 /* ImageFlowTemplate.icns */,
+				1F1000000000000000000716 /* Assets.car */,
+				1F1000000000000000000718 /* ImageFlow.lrplugin */,
+				1F100000000000000000071A /* skills */,
+				1F100000000000000000071C /* template-api.json */,
+				1F100000000000000000071E /* extension-icon.png */,
+				1F1000000000000000000701 /* Chromium Embedded Framework.framework */,
+				1F1000000000000000000703 /* Sparkle.framework */,
+			);
+			name = "In the bundle";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -267,13 +535,25 @@
 				1F1000000000000000000010 /* Sources */,
 				1F1000000000000000000011 /* Frameworks */,
 				1F1000000000000000000098 /* Embed the thumbnail extension */,
-				1F100000000000000000003F /* Fill the bundle */,
+				1F1000000000000000000730 /* Embed Chromium, its helpers and Sparkle */,
+				1F1000000000000000000733 /* Resources */,
+				1F1000000000000000000731 /* What agents and Claude Desktop are offered */,
+				1F1000000000000000000732 /* The program agents start */,
+				1F100000000000000000003F /* Pages */,
+				1F1000000000000000000742 /* Compiler and type checker of templates */,
+				1F1000000000000000000743 /* Templates of New Book */,
+				1F1000000000000000000744 /* Licences and acknowledgements */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				1F1000000000000000000014 /* PBXTargetDependency */,
-				1F1000000000000000000084 /* PBXTargetDependency */,
+				1F100000000000000000020A /* PBXTargetDependency */,
+				1F100000000000000000030A /* PBXTargetDependency */,
+				1F100000000000000000040A /* PBXTargetDependency */,
+				1F100000000000000000050A /* PBXTargetDependency */,
+				1F100000000000000000060A /* PBXTargetDependency */,
+				1F1000000000000000000756 /* PBXTargetDependency */,
 				1F100000000000000000009A /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
@@ -324,8 +604,8 @@
 			);
 			name = ImageFlowCEFHelper;
 			productName = ImageFlowCEFHelper;
-			productReference = 1F100000000000000000008B /* ImageFlow Helper */;
-			productType = "com.apple.product-type.tool";
+			productReference = 1F100000000000000000008B /* libImageFlowCEFHelper.a */;
+			productType = "com.apple.product-type.library.static";
 		};
 		1F1000000000000000000090 /* ImageFlowThumbnail */ = {
 			isa = PBXNativeTarget;
@@ -345,6 +625,91 @@
 			productName = ImageFlowThumbnail;
 			productReference = 1F1000000000000000000091 /* ImageFlowThumbnail.appex */;
 			productType = "com.apple.product-type.app-extension";
+		};
+		1F1000000000000000000200 /* ImageFlow Helper */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1F1000000000000000000203 /* Build configuration list for PBXNativeTarget "ImageFlow Helper" */;
+			buildPhases = (
+				1F1000000000000000000201 /* Sources */,
+				1F100000000000000000020D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1F1000000000000000000208 /* PBXTargetDependency */,
+			);
+			name = "ImageFlow Helper";
+			productName = "ImageFlow Helper";
+			productReference = 1F100000000000000000020E /* ImageFlow Helper.app */;
+			productType = "com.apple.product-type.application";
+		};
+		1F1000000000000000000300 /* ImageFlow Helper (GPU) */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1F1000000000000000000303 /* Build configuration list for PBXNativeTarget "ImageFlow Helper (GPU)" */;
+			buildPhases = (
+				1F1000000000000000000301 /* Sources */,
+				1F100000000000000000030D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1F1000000000000000000308 /* PBXTargetDependency */,
+			);
+			name = "ImageFlow Helper (GPU)";
+			productName = "ImageFlow Helper (GPU)";
+			productReference = 1F100000000000000000030E /* ImageFlow Helper (GPU).app */;
+			productType = "com.apple.product-type.application";
+		};
+		1F1000000000000000000400 /* ImageFlow Helper (Renderer) */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1F1000000000000000000403 /* Build configuration list for PBXNativeTarget "ImageFlow Helper (Renderer)" */;
+			buildPhases = (
+				1F1000000000000000000401 /* Sources */,
+				1F100000000000000000040D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1F1000000000000000000408 /* PBXTargetDependency */,
+			);
+			name = "ImageFlow Helper (Renderer)";
+			productName = "ImageFlow Helper (Renderer)";
+			productReference = 1F100000000000000000040E /* ImageFlow Helper (Renderer).app */;
+			productType = "com.apple.product-type.application";
+		};
+		1F1000000000000000000500 /* ImageFlow Helper (Plugin) */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1F1000000000000000000503 /* Build configuration list for PBXNativeTarget "ImageFlow Helper (Plugin)" */;
+			buildPhases = (
+				1F1000000000000000000501 /* Sources */,
+				1F100000000000000000050D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1F1000000000000000000508 /* PBXTargetDependency */,
+			);
+			name = "ImageFlow Helper (Plugin)";
+			productName = "ImageFlow Helper (Plugin)";
+			productReference = 1F100000000000000000050E /* ImageFlow Helper (Plugin).app */;
+			productType = "com.apple.product-type.application";
+		};
+		1F1000000000000000000600 /* ImageFlow Helper (Alerts) */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1F1000000000000000000603 /* Build configuration list for PBXNativeTarget "ImageFlow Helper (Alerts)" */;
+			buildPhases = (
+				1F1000000000000000000601 /* Sources */,
+				1F100000000000000000060D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1F1000000000000000000608 /* PBXTargetDependency */,
+			);
+			name = "ImageFlow Helper (Alerts)";
+			productName = "ImageFlow Helper (Alerts)";
+			productReference = 1F100000000000000000060E /* ImageFlow Helper (Alerts).app */;
+			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
 
@@ -379,46 +744,174 @@
 			targets = (
 				1F1000000000000000000012 /* ImageFlow */,
 				1F1000000000000000000079 /* ImageFlowAppTests */,
+				1F1000000000000000000200 /* ImageFlow Helper */,
+				1F1000000000000000000300 /* ImageFlow Helper (GPU) */,
+				1F1000000000000000000400 /* ImageFlow Helper (Renderer) */,
+				1F1000000000000000000500 /* ImageFlow Helper (Plugin) */,
+				1F1000000000000000000600 /* ImageFlow Helper (Alerts) */,
 				1F1000000000000000000080 /* ImageFlowCEFHelper */,
+				1F1000000000000000000750 /* ImageFlowAgentHelper */,
 				1F1000000000000000000090 /* ImageFlowThumbnail */,
 				1F1000000000000000000013 /* Prepare */,
 			);
 		};
 /* End PBXProject section */
 
-/* Begin PBXShellScriptBuildPhase section */
-		1F1000000000000000000023 /* CEF, Sparkle and generated sources */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
+/* Begin PBXResourcesBuildPhase section */
+		1F1000000000000000000733 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-			);
-			inputPaths = (
-			);
-			name = "CEF, Sparkle and generated sources";
-			outputPaths = (
+				1F1000000000000000000711 /* ImageFlow.icns in Resources */,
+				1F1000000000000000000713 /* ImageFlowBook.icns in Resources */,
+				1F1000000000000000000715 /* ImageFlowTemplate.icns in Resources */,
+				1F1000000000000000000717 /* Assets.car in Resources */,
+				1F1000000000000000000719 /* ImageFlow.lrplugin in Resources */,
+				1F100000000000000000071B /* skills in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it, or Homebrew, or nvm's\n# default. Never an interactive shell (-i): what .zshrc does for one can wait for a terminal, or fail.\npath=\"$(/bin/zsh -lc 'path+=(/opt/homebrew/bin /usr/local/bin); nvm=\"${NVM_DIR:-$HOME/.nvm}/nvm.sh\"; command -v node >/dev/null || [[ ! -s $nvm ]] || . $nvm; print -r -- $PATH' 2>/dev/null </dev/null | tail -1 || true)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" SDKROOT=\"$SDKROOT\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun sdk\n";
 		};
-		1F100000000000000000003F /* Fill the bundle */ = {
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+
+
+		1F1000000000000000000023 /* CEF and Sparkle */ = {
 			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputPaths = (
-				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
-				"$(BUILT_PRODUCTS_DIR)/ImageFlow Helper",
-				"$(TARGET_BUILD_DIR)/$(PLUGINS_FOLDER_PATH)/ImageFlowThumbnail.appex",
+				"$(SRCROOT)/bundle.sh",
+				"$(SRCROOT)/dependencies.mjs",
 			);
-			name = "Fill the bundle";
+			name = "CEF and Sparkle";
 			outputPaths = (
+				"$(SRCROOT)/../.build/cef/include/cef_version.h",
+				"$(SRCROOT)/../.build/cef/Release/Chromium Embedded Framework.framework/Chromium Embedded Framework",
+				"$(SRCROOT)/../.build/cef/for-app/Chromium Embedded Framework.framework/Versions/A/Chromium Embedded Framework",
+				"$(SRCROOT)/../.build/cef/for-helpers/Chromium Embedded Framework.framework/Chromium Embedded Framework.tbd",
+				"$(SRCROOT)/../.build/sparkle/Sparkle.framework/Versions/B/Sparkle",
+				"$(SRCROOT)/../.build/sparkle/for-app/Sparkle.framework/Versions/B/Sparkle",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it, or Homebrew, or nvm's\n# default. Never an interactive shell (-i): what .zshrc does for one can wait for a terminal, or fail.\npath=\"$(/bin/zsh -lc 'path+=(/opt/homebrew/bin /usr/local/bin); nvm=\"${NVM_DIR:-$HOME/.nvm}/nvm.sh\"; command -v node >/dev/null || [[ ! -s $nvm ]] || . $nvm; print -r -- $PATH' 2>/dev/null </dev/null | tail -1 || true)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" SPARKLE_ED_PUBLIC_KEY=\"$(cat \"$BUILD_DIR/../../update-key-$CONFIGURATION\" 2>/dev/null || true)\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" SDKROOT=\"$SDKROOT\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun bundle \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$TARGET_TEMP_DIR/bundle\" \"$BUILT_PRODUCTS_DIR/ImageFlow Helper\"\n";
+			shellScript = "exec bash \"$SRCROOT/bundle.sh\" sdk\n";
+		};
+		1F1000000000000000000740 /* Generated sources are up to date */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			dependencyFile = "$(DERIVED_FILE_DIR)/generated.d";
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/bundle.sh",
+				"$(SRCROOT)/dependencies.mjs",
+			);
+			name = "Generated sources are up to date";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/generated.checked",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec bash \"$SRCROOT/bundle.sh\" generated \"$DERIVED_FILE_DIR/generated.d\"\n";
+		};
+		1F1000000000000000000741 /* Build the agent helper */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			dependencyFile = "$(DERIVED_FILE_DIR)/agent-helper.d";
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/bundle.sh",
+				"$(SRCROOT)/dependencies.mjs",
+			);
+			name = "Build the agent helper";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/AgentHelper/imageflow-mcp",
+				"$(BUILT_PRODUCTS_DIR)/AgentHelper/licenses",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec bash \"$SRCROOT/bundle.sh\" agent-helper \"$BUILT_PRODUCTS_DIR/AgentHelper\" \"$DERIVED_FILE_DIR/agent-helper.d\"\n";
+		};
+		1F100000000000000000003F /* Pages */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			dependencyFile = "$(DERIVED_FILE_DIR)/pages.d";
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/bundle.sh",
+				"$(SRCROOT)/dependencies.mjs",
+			);
+			name = "Pages";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/editor/pages.json",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec bash \"$SRCROOT/bundle.sh\" pages \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$DERIVED_FILE_DIR\"\n";
+		};
+		1F1000000000000000000742 /* Compiler and type checker of templates */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			dependencyFile = "$(DERIVED_FILE_DIR)/template-tools.d";
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/bundle.sh",
+				"$(SRCROOT)/dependencies.mjs",
+			);
+			name = "Compiler and type checker of templates";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/esbuild",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/tsc",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/lib.d.ts",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/template-types",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec bash \"$SRCROOT/bundle.sh\" template-tools \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$DERIVED_FILE_DIR\"\n";
+		};
+		1F1000000000000000000743 /* Templates of New Book */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			dependencyFile = "$(DERIVED_FILE_DIR)/starters.d";
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/bundle.sh",
+				"$(SRCROOT)/dependencies.mjs",
+			);
+			name = "Templates of New Book";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/starters",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/own-templates.json",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec bash \"$SRCROOT/bundle.sh\" starters \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$DERIVED_FILE_DIR\"\n";
+		};
+		1F1000000000000000000744 /* Licences and acknowledgements */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			dependencyFile = "$(DERIVED_FILE_DIR)/acknowledgements.d";
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/bundle.sh",
+				"$(SRCROOT)/dependencies.mjs",
+				"$(BUILT_PRODUCTS_DIR)/AgentHelper/licenses",
+			);
+			name = "Licences and acknowledgements";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/licenses",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Acknowledgements.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec bash \"$SRCROOT/bundle.sh\" acknowledgements \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$DERIVED_FILE_DIR\" \"$BUILT_PRODUCTS_DIR/AgentHelper\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -451,6 +944,41 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1F1000000000000000000201 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F1000000000000000000301 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F1000000000000000000401 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F1000000000000000000501 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1F1000000000000000000601 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -469,15 +997,66 @@
 			target = 1F1000000000000000000013 /* Prepare */;
 			targetProxy = 1F1000000000000000000085 /* PBXContainerItemProxy */;
 		};
-		1F1000000000000000000084 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 1F1000000000000000000080 /* ImageFlowCEFHelper */;
-			targetProxy = 1F1000000000000000000086 /* PBXContainerItemProxy */;
-		};
+
 		1F100000000000000000009A /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 1F1000000000000000000090 /* ImageFlowThumbnail */;
 			targetProxy = 1F100000000000000000009B /* PBXContainerItemProxy */;
+		};
+		1F1000000000000000000208 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000080 /* ImageFlowCEFHelper */;
+			targetProxy = 1F1000000000000000000209 /* PBXContainerItemProxy */;
+		};
+		1F100000000000000000020A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000200 /* ImageFlow Helper */;
+			targetProxy = 1F100000000000000000020B /* PBXContainerItemProxy */;
+		};
+		1F1000000000000000000308 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000080 /* ImageFlowCEFHelper */;
+			targetProxy = 1F1000000000000000000309 /* PBXContainerItemProxy */;
+		};
+		1F100000000000000000030A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000300 /* ImageFlow Helper (GPU) */;
+			targetProxy = 1F100000000000000000030B /* PBXContainerItemProxy */;
+		};
+		1F1000000000000000000408 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000080 /* ImageFlowCEFHelper */;
+			targetProxy = 1F1000000000000000000409 /* PBXContainerItemProxy */;
+		};
+		1F100000000000000000040A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000400 /* ImageFlow Helper (Renderer) */;
+			targetProxy = 1F100000000000000000040B /* PBXContainerItemProxy */;
+		};
+		1F1000000000000000000508 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000080 /* ImageFlowCEFHelper */;
+			targetProxy = 1F1000000000000000000509 /* PBXContainerItemProxy */;
+		};
+		1F100000000000000000050A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000500 /* ImageFlow Helper (Plugin) */;
+			targetProxy = 1F100000000000000000050B /* PBXContainerItemProxy */;
+		};
+		1F1000000000000000000608 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000080 /* ImageFlowCEFHelper */;
+			targetProxy = 1F1000000000000000000609 /* PBXContainerItemProxy */;
+		};
+		1F100000000000000000060A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000600 /* ImageFlow Helper (Alerts) */;
+			targetProxy = 1F100000000000000000060B /* PBXContainerItemProxy */;
+		};
+		1F1000000000000000000756 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1F1000000000000000000750 /* ImageFlowAgentHelper */;
+			targetProxy = 1F1000000000000000000755 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -566,21 +1145,21 @@
 		};
 		1F1000000000000000000087 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			baseConfigurationReference = 1F10000000000000000000AB /* CEFHelperCode.xcconfig */;
 			buildSettings = {
 			};
 			name = Debug;
 		};
 		1F1000000000000000000088 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			baseConfigurationReference = 1F10000000000000000000AB /* CEFHelperCode.xcconfig */;
 			buildSettings = {
 			};
 			name = Release;
 		};
 		1F1000000000000000000089 /* Profile */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			baseConfigurationReference = 1F10000000000000000000AB /* CEFHelperCode.xcconfig */;
 			buildSettings = {
 			};
 			name = Profile;
@@ -603,6 +1182,132 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 1F1000000000000000000092 /* ThumbnailExtension.xcconfig */;
 			buildSettings = {
+			};
+			name = Profile;
+		};
+		1F1000000000000000000205 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		1F1000000000000000000206 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		1F1000000000000000000207 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Profile;
+		};
+		1F1000000000000000000305 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		1F1000000000000000000306 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		1F1000000000000000000307 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Profile;
+		};
+		1F1000000000000000000405 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		1F1000000000000000000406 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		1F1000000000000000000407 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Profile;
+		};
+		1F1000000000000000000505 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		1F1000000000000000000506 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		1F1000000000000000000507 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Profile;
+		};
+		1F1000000000000000000605 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		1F1000000000000000000606 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		1F1000000000000000000607 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1F100000000000000000008C /* CEFHelper.xcconfig */;
+			buildSettings = {
+			};
+			name = Profile;
+		};
+		1F1000000000000000000752 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = ImageFlowAgentHelper;
+			};
+			name = Debug;
+		};
+		1F1000000000000000000753 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = ImageFlowAgentHelper;
+			};
+			name = Release;
+		};
+		1F1000000000000000000754 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = ImageFlowAgentHelper;
 			};
 			name = Profile;
 		};
@@ -665,6 +1370,66 @@
 				1F100000000000000000009C /* Debug */,
 				1F100000000000000000009D /* Release */,
 				1F100000000000000000009E /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1F1000000000000000000203 /* Build configuration list for PBXNativeTarget "ImageFlow Helper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F1000000000000000000205 /* Debug */,
+				1F1000000000000000000206 /* Release */,
+				1F1000000000000000000207 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1F1000000000000000000303 /* Build configuration list for PBXNativeTarget "ImageFlow Helper (GPU)" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F1000000000000000000305 /* Debug */,
+				1F1000000000000000000306 /* Release */,
+				1F1000000000000000000307 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1F1000000000000000000403 /* Build configuration list for PBXNativeTarget "ImageFlow Helper (Renderer)" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F1000000000000000000405 /* Debug */,
+				1F1000000000000000000406 /* Release */,
+				1F1000000000000000000407 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1F1000000000000000000503 /* Build configuration list for PBXNativeTarget "ImageFlow Helper (Plugin)" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F1000000000000000000505 /* Debug */,
+				1F1000000000000000000506 /* Release */,
+				1F1000000000000000000507 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1F1000000000000000000603 /* Build configuration list for PBXNativeTarget "ImageFlow Helper (Alerts)" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F1000000000000000000605 /* Debug */,
+				1F1000000000000000000606 /* Release */,
+				1F1000000000000000000607 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1F1000000000000000000751 /* Build configuration list for PBXAggregateTarget "ImageFlowAgentHelper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F1000000000000000000752 /* Debug */,
+				1F1000000000000000000753 /* Release */,
+				1F1000000000000000000754 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

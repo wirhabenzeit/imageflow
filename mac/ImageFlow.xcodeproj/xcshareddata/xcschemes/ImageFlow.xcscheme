@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2700" version="1.7">
    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+      <PostActions>
+         <ExecutionAction ActionType="Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
+            <ActionContent title="A release build opens no books" scriptText="# Xcode registers what it builds with Launch Services, and macOS would then open books with a release build in this folder: it has the ID and the documents of ImageFlow itself.&#10;# No setting turns that off, so it is taken back, for a build and for an archive.&#10;if [ &quot;$CONFIGURATION&quot; = Release ]; then&#10;  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u &quot;$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME&quot; &gt; /dev/null 2&gt;&amp;1&#10;fi&#10;exit 0&#10;" shellToInvoke="/bin/sh">
+               <EnvironmentBuildable><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="1F1000000000000000000012" BuildableName="ImageFlow.app" BlueprintName="ImageFlow" ReferencedContainer="container:ImageFlow.xcodeproj"/></EnvironmentBuildable>
+            </ActionContent>
+         </ExecutionAction>
+      </PostActions>
       <BuildActionEntries>
          <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="1F1000000000000000000012" BuildableName="ImageFlow.app" BlueprintName="ImageFlow" ReferencedContainer="container:ImageFlow.xcodeproj"/></BuildActionEntry>
       </BuildActionEntries>

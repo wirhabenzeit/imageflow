@@ -1,4 +1,4 @@
-// The app as users get it, with the ID of the Electron app: only for mac/build.sh --release (see "Xcode" in mac/README.md).
+// The app as users get it, with the ID of the Electron app: for mac/build.sh --release and for an archive, and not to be launched where ImageFlow is used (see "Xcode" in mac/README.md).
 #include "Base.xcconfig"
 
 PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow
@@ -7,6 +7,17 @@ DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
 GCC_OPTIMIZATION_LEVEL = 2
 SWIFT_COMPILATION_MODE = wholemodule
 SWIFT_OPTIMIZATION_LEVEL = -O
+
+// ImageFlow itself: the documents are its own (Info.plist), and its updates are signed with the owner's key (mac/update-key.mjs).
+IMAGEFLOW_TYPE_DECLARATIONS = UTExportedTypeDeclarations
+IMAGEFLOW_HANDLER_RANK = Owner
+IMAGEFLOW_UPDATE_KEY = HK6U3Qw6GfarhoirDGw8Uek/tNUKkrzy7xtg3xJO4bI=
+
+// Every program loses what points at the files of the build, which its dSYM has, and keeps the names of its functions (mac/checks/release.mjs). Xcode does that in an archive by itself, and
+// mac/build.sh --release asks for it here. Never in a build that the next one continues: that one would make an empty dSYM of a program which has lost its own.
+DEPLOYMENT_POSTPROCESSING = $(IMAGEFLOW_FINAL_BUILD)
+STRIP_STYLE = debugging
+STRIP_SWIFT_SYMBOLS = NO
 
 // Leaves out what is only for checks (CheckMode.swift), and tells mac/bundle.sh which app this is.
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = IMAGEFLOW_RELEASE

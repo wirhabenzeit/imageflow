@@ -13,14 +13,26 @@ CLANG_CXX_LANGUAGE_STANDARD = c++20
 CLANG_ENABLE_OBJC_ARC = YES
 ALWAYS_SEARCH_USER_PATHS = NO
 
-// mac/sign.mjs signs, and the script phases write into .build.
+// Xcode signs the parts of the app ad hoc (CEFHelper.xcconfig, ThumbnailExtension.xcconfig) and leaves the app itself to mac/sign.mjs. The script phases write into .build.
 CODE_SIGNING_ALLOWED = NO
 ENABLE_USER_SCRIPT_SANDBOXING = NO
+// What is copied into the app is not changed: it is signed, or comes from another project as it was verified.
+COPY_PHASE_STRIP = NO
 
-// The app. mac/bundle.sh puts CEF and Sparkle where these look for them.
+// What Info.plist says of a build of a checkout, which must not become what the Finder opens books with. Release.xcconfig has what a release says.
+IMAGEFLOW_TYPE_DECLARATIONS = UTImportedTypeDeclarations
+IMAGEFLOW_HANDLER_RANK = Alternate
+// SUPublicEDKey, as mac/update-key.mjs has it (tests/mac-project.test.ts compares them): of development builds, which look for no updates. Two slashes would begin a comment here.
+IMAGEFLOW_UPDATE_KEY = 5igokYqseB/y2fUAWVrr3ptsOCU02Nz73jzXVt4bJuw=
+
+// The app. The target Prepare puts CEF and Sparkle where these look for them (mac/bundle.sh).
 PRODUCT_NAME = ImageFlow
 GENERATE_INFOPLIST_FILE = NO
 INFOPLIST_FILE = Info.plist
+// For the one key in it that is not the same in each configuration. Without the flag the preprocessor would take an address for a comment.
+INFOPLIST_PREPROCESS = YES
+INFOPLIST_PREPROCESSOR_DEFINITIONS = IMAGEFLOW_TYPE_DECLARATIONS=$(IMAGEFLOW_TYPE_DECLARATIONS)
+INFOPLIST_OTHER_PREPROCESSOR_FLAGS = -traditional
 SWIFT_OBJC_BRIDGING_HEADER = Sources/Editor/CEF/Bridge.h
 HEADER_SEARCH_PATHS = $(SRCROOT)/../.build/cef
 FRAMEWORK_SEARCH_PATHS = $(SRCROOT)/../.build/cef/Release $(SRCROOT)/../.build/sparkle

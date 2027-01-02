@@ -31,18 +31,18 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
   answers later, and AppKit waits in a run loop that does not run the main queue if `terminate` was called from it: code quits with
   `DocumentAppDelegate.requestQuit()`. While a sheet is up, AppKit refuses to quit.
 - **Off** in the menus: AppKit's own Duplicate and Revert To Saved (the app has [commands of its own](#duplicate-revert-and-the-title)), Save As, Lock, Browse Versions, Move to iCloud, Print, Page Setup, Export as PDF, Share. The Finder’s Print does nothing. Rename and Move To work.
-- **The type.** A release exports `ch.wirhabenzeit.imageflow.book` and is its Owner (`mac/identity.mjs`). A build of a checkout only imports the type, with rank Alternate: as an owner it could become what the Finder opens books with.
+- **The type.** A release exports `ch.wirhabenzeit.imageflow.book` and is its Owner (`mac/Info.plist`, `mac/Config/Release.xcconfig`). A build of a checkout only imports the type, with rank Alternate: as an owner it could become what the Finder opens books with.
 - **Undo** in the menu is the book's, except while text is typed, in a native field or in the page: then it is only about that text.
 - **A book that cannot be saved** (a failed save, a conflict, a missing folder) says so in the status bar, in red and in front of everything else, until it can be saved again; the whole text is in the tooltip.
 - **Not there yet:** Ctrl-C as a quit.
 
-`build.sh` leaves the modules to Xcode, which compiles each only when it changed (`.build/xcode`). An unchanged build takes about 15 seconds, most of it the script phases.
+`build.sh` leaves the modules to Xcode, which compiles each only when it changed (`.build/xcode`). An unchanged build takes some 3 seconds and runs no script: each script phase lists what it read ([Xcode](../../../mac/README.md#xcode)).
 
 ### Starting a book
 
 - **New Book…** (⌘N, `NewBookWindow`, `NewBookContentView`) shows the templates of the library with a picture of each, and whether the book starts with the template's opening spreads or empty. Then the save panel asks for the name, which is also the title.
   `NewBookDocuments` (`Sources/Library/`) decides what is in it; `NewBook` (`Sources/Book/`) writes it beside its place and moves it there, so a book is whole or not there. It then opens as any other.
-- **The built-in templates** are in `Contents/Resources/starters`, with their names in `starters.json`; `bundle.sh` puts them there, for `build.sh` and for the Xcode project. A new book gets the declarations for those who edit its template from `AuthoringSDK`, as after a rebuild of its packages.
+- **The built-in templates** are in `Contents/Resources/starters`, with their names in `starters.json`; a script phase of the Xcode project puts them there (`bundle.sh starters`). A new book gets the declarations for those who edit its template from `AuthoringSDK`, as after a rebuild of its packages.
 - **Welcome** (⇧⌘1, `WelcomeWindow`, `WelcomeContentView`) comes at launch if no book opens, with a click on the Dock icon while no window is open, and after a book that failed to open. It goes when a book's window comes up. `WelcomeBook.list` makes one list of the books
   that were opened on this Mac and those that [sync](sync.md#sync-in-the-app); a book is one row, whichever list has it. Rename changes the title in the book: one that is not open is opened for it without a window, saved and closed (`BookDocumentController.retitle`).
 - **The recent books** (`RecentBooks`, also for File → Open Recent) are `recents.json` beside the app's settings, at most 20, with a picture of each cover in `Recent Covers`. A book that was moved is found by its bookmark. The first start takes over

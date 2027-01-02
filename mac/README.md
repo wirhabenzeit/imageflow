@@ -82,19 +82,30 @@ SDKROOT="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" bas
 
 ## Xcode
 
-`mac/ImageFlow.xcodeproj` is the build of the app: Xcode 27 builds, runs, debugs and profiles it from there, and `mac/build.sh` runs the same project with `xcodebuild` into `.build/xcode` and copies the app to `.build/mac` or `.build/mac-release`. Run `npm ci` first.
+`mac/ImageFlow.xcodeproj` is the build of the app, whole: Xcode 27 builds, runs, debugs, profiles and archives it from there, and `mac/build.sh` runs the same project with `xcodebuild` into `.build/xcode` and copies the app to `.build/mac` or `.build/mac-release`. Nothing is added to the app after that but its signature (`mac/sign.mjs`). Run `npm ci` first.
 
-- **Targets.** The app's target has `Sources/App` and `Sources/Editor` as folders, so a new file there needs no change of the project. `ImageFlowCEFHelper` builds Chromium's helper binary, `ImageFlowThumbnail` (`Sources/ThumbnailExtension`) the sandboxed Quick Look extension in `Contents/PlugIns/`.
-  Everything else the app uses comes from `Package.swift`, as its product `ImageFlowModules`. All of it is in Swift 6 language mode.
-- **The bundle.** What it has beside the program is put there by `mac/bundle.sh`, in two script phases, and `mac/Info.plist` is the property list. The product is not signed (`mac/sign.mjs`).
+- **Targets.** Everything that the app uses of its own modules comes from `Package.swift`, as its product `ImageFlowModules`. All of it is in Swift 6 language mode.
+
+  | Target | |
+  | --- | --- |
+  | `ImageFlow` | the app. It has `Sources/App` and `Sources/Editor` as folders, so a new file there needs no change of the project |
+  | `ImageFlow Helper`, `… (GPU)`, `… (Renderer)`, `… (Plugin)`, `… (Alerts)` | the five apps that Chromium runs its processes in. They are one program, of the library target `ImageFlowCEFHelper` (`Sources/Editor/CEF/Helper.mm`), and differ in their name and ID (`Config/CEFHelper.xcconfig`) |
+  | `ImageFlowThumbnail` | the sandboxed Quick Look extension (`Sources/ThumbnailExtension`), in `Contents/PlugIns` |
+  | `ImageFlowAgentHelper` | the program that agents start: the package `AgentHelper`, which SwiftPM builds on its own, so that the app's package has none of its dependencies |
+  | `Prepare` | CEF and Sparkle, with the parts of them that the app gets, and whether the generated sources are up to date |
+- **The bundle.** `mac/Info.plist` is the property list, with the documents. What the app gets as it is, the project copies: frameworks, helper apps, icons, the plug-in for Lightroom, the skills. What Node or a shell has to make are script phases, each with one step of `mac/bundle.sh`: the pages, the compiler and type checker of templates, the templates of New Book, the licences.
+- **An unchanged build runs no script.** A phase names what it makes and the script itself, and writes a list of the files that it read (`mac/dependencies.mjs`), by which Xcode sees when it has to run again. So a step that reads something new has to put that into its list. A phase never runs because of a file that it does not read.
+- **What differs between builds** is in `mac/Config`, one file for each configuration, and nowhere else: the ID, the build number, the rank for documents, the key of the updates. `tests/mac-project.test.ts` compares it with `mac/identity.mjs`, to which the signing holds an app.
+- **Signatures.** Xcode signs the helper apps and the extension ad hoc, as macOS starts no extension without its sandbox, and the app itself not at all. `mac/sign.mjs` signs all of it again for a release.
 - **Debug** is for Run and Test in Xcode. **Profile** is an optimized development build: that of `mac/build.sh`, and of Product → Profile.
-- **Release** is the app as users get it, with the ID of the Electron app that it replaces: do not build it in Xcode on a Mac where ImageFlow is used, as Xcode registers what it builds as an app for `.imageflow` books. `mac/build.sh` takes that registration back after each build.
+- **Release** is the app as users get it, with the ID of the Electron app that it replaces. Xcode tells macOS of every app it builds, which could then open `.imageflow` books; the scheme takes that back after a build and an archive of Release. Do not launch such a build on a Mac where ImageFlow is used.
+- **Product → Archive** gives the app of `mac/build.sh --release`, byte for byte but for the UUIDs of the programs. `mac/checks/archive.mjs` makes both and compares them ([what differs](../docs/development/native-release.md#an-archive-is-the-same-app)).
 - **`IMAGEFLOW_RELEASE`** leaves out what is only for checks. `Config/Release.xcconfig` sets it, so every build in the Release configuration has it, whether `mac/build.sh --release` or Xcode makes it. It reaches the targets of the project and no module of `Package.swift`; none that the app uses asks for it.
   The fake Photos library is left out like this too: the app compiles `Sources/PhotosFake` into itself behind that flag, and the module of it (`ImageFlowPhotosFake`) is for the package's tests and in no product. So is `Sources/UIChecks` (`ImageFlowUIChecks`), by which checks and tests read and press the views of `ImageFlowUI`.
 
 ## Release builds
 
-`mac/build.sh --release` builds `.build/mac-release/ImageFlow.app`: ImageFlow's own bundle ID, versions, icons and documents, and none of what is only for checks (`#if !IMAGEFLOW_RELEASE` around whole files such as `DocumentTestControl.swift`). It also checks the key for updates and takes the debug information out of the app, its helpers and the Quick Look extension (`mac/bundle.sh strip`), which a build in Xcode does not; it is kept beside the app.
+`mac/build.sh --release` builds `.build/mac-release/ImageFlow.app`: ImageFlow's own bundle ID, versions, icons and documents, and none of what is only for checks (`#if !IMAGEFLOW_RELEASE` around whole files such as `DocumentTestControl.swift`). Like an archive, and unlike another build of that configuration in Xcode, it has no debug information in the app, its helpers and the Quick Look extension (`DEPLOYMENT_POSTPROCESSING` in `Config/Release.xcconfig`); that is kept beside the app.
 `mac/sign.mjs` signs the app, `mac/release.mjs` packages it, and `mac/checks/release.mjs` launches copies of it with the hardened runtime. Never launch the build itself in the account where you use ImageFlow: it opens that app's books and settings. What only checks may do is not in it, so a release build cannot be told to do it:
 
 - **`AppRun`** (`Sources/App/AppRun.swift`) is the one look at what kind of run this is, in the first lines of `main.swift`. In a release it has no variables at all, whatever is set; it only knows that a check started it, and then keeps off the user's folders and looks for no updates.

@@ -1,0 +1,13 @@
+// The target ImageFlowCEFHelper, in all configurations: the program of Chromium's five helper apps (Sources/Editor/CEF/Helper.mm), as a library that each of them links (CEFHelper.xcconfig).
+
+PRODUCT_NAME = ImageFlowCEFHelper
+PRODUCT_BUNDLE_IDENTIFIER =
+INFOPLIST_FILE =
+SWIFT_OBJC_BRIDGING_HEADER =
+OTHER_LDFLAGS =
+FRAMEWORK_SEARCH_PATHS =
+LD_RUNPATH_SEARCH_PATHS =
+
+// Only the linker reads it, and the debug information of the apps is made from it.
+STRIP_INSTALLED_PRODUCT = NO
+SKIP_INSTALL = YES
