@@ -1,6 +1,6 @@
 import XCTest
 @testable import ImageFlowBookPages
-@testable import ImageFlowTemplateCompiler
+@testable import ImageFlowTemplateBundles
 
 /// What the page that runs a template is served, and what not.
 final class DeclarationsPageTests: XCTestCase {

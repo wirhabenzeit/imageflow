@@ -3,7 +3,7 @@ import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCheck
 import ImageFlowBookCore
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// What the template of a book declares, as far as that is known now.
 public enum AgentTemplate: Sendable {

@@ -1,5 +1,5 @@
 import Foundation
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// The compiled template of a book as its pages load it. Books that follow one another have the same one.
 public final class PageTemplate: Sendable {

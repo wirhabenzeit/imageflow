@@ -63,7 +63,7 @@ type_checker() {
   # It does not start without this file beside it, which it does not read. A link, since a file that is no program cannot be signed there.
   ln -sf ../Resources/template-types/lib/lib.d.ts "$1/Helpers/lib.d.ts"
   cp authoring/*.d.ts "$types/imageflow"
-  # Whole: they are written into books too, byte for byte as the Electron app writes them (mac/Sources/TemplateCompiler/AuthoringSDK.swift).
+  # Whole: they are written into books too, byte for byte as the Electron app writes them (mac/Sources/TemplateBundles/AuthoringSDK.swift).
   for folder in @types/react csstype; do cp -R "node_modules/$folder/" "$types/${folder##*/}"; done
 }
 # The pages (mac/Sources/BookPages/BuiltPages.swift): the sheet that is edited, the presentation, and the one that draws sheets, in which the app runs templates. Exactly what `web_pages` made, in a copy, so that the app has it wherever it is.

@@ -2,7 +2,7 @@ import XCTest
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookPages
-@testable import ImageFlowTemplateCompiler
+@testable import ImageFlowTemplateBundles
 
 /// An open book whose template changes, with a compiler that answers as told.
 final class BookTemplateTests: XCTestCase {
@@ -246,7 +246,7 @@ final class BookTemplateTests: XCTestCase {
         var asked: Int { lock.withLock { _asked } }
         var build: PackageBuild { get { lock.withLock { _build } } set { lock.withLock { _build = newValue } } }
         var waits: Bool { get { lock.withLock { _waits } } set { lock.withLock { _waits = newValue } } }
-        func build(for template: URL) async throws -> PackageBuild {
+        func build(for template: URL, installedIn chosen: URL?) async throws -> PackageBuild {
             lock.withLock { _asked += 1 }
             while waits { try await Task.sleep(nanoseconds: 5_000_000) }
             return build

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageFlowTemplateBundles
 
 /// `template/vendor/manifest.json`: the packages a template imports, bundled when its dependencies were last rebuilt.
 /// A package that is not in it cannot be imported.
@@ -63,7 +64,7 @@ struct SavedDependencies: Sendable {
             }
         }
         if template.leftOut.contains("node_modules/") {
-            parts.append("template/node_modules is not used: the book renders the saved bundle in template/vendor/, and ImageFlow installs packages outside the book when it rebuilds them. Delete the folder to make the book smaller.")
+            parts.append("template/node_modules is not used: the book renders the saved bundle in template/vendor/, and packages are installed outside the book to rebuild it. Delete the folder to make the book smaller.")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }

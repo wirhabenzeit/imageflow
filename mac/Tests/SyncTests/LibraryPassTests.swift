@@ -3,7 +3,7 @@ import ImageFlowBookCore
 @testable import ImageFlowLibrary
 @testable import ImageFlowSync
 @testable import ImageFlowSyncCloudKit
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// The template library of two Macs over one storage.
 class LibraryPassTests: XCTestCase {

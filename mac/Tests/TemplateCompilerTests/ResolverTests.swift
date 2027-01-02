@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import ImageFlowTemplateBundles
 @testable import ImageFlowTemplateCompiler
 
 /// The rules that need no esbuild, so they hold where none is installed.

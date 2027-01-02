@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageFlowTemplateBundles
 
 /// What esbuild says about a bundle (its `metafile`), as far as it is used.
 struct Metafile: Decodable {

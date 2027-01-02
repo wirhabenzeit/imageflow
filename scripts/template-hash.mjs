@@ -1,6 +1,6 @@
 // A template's files and their hash, for scripts/released-templates.mjs, which mac/bundle.sh and the Release workflow run
 // without a build: plain JavaScript for that reason. The app has the same rule in Swift (`templateHash` in
-// mac/Sources/TemplateCompiler/TemplateFiles.swift).
+// mac/Sources/TemplateBundles/TemplateFiles.swift).
 import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';

@@ -5,6 +5,7 @@ import ImageFlowBookPages
 import ImageFlowOpenBook
 import ImageFlowPhotosLibrary
 import ImageFlowPictures
+import ImageFlowTemplateBundles
 import ImageFlowTemplateCompiler
 
 /// For the files of the app that need nothing else of `ImageFlowOpenBook`.
@@ -16,7 +17,7 @@ typealias BookText = ImageFlowOpenBook.BookText
 extension BookEditing {
     convenience init(_ session: BookSession, _ parts: BookParts, isCopy: Bool, pictures: PictureLibraries?, photos: (any PhotosLibraryPort)?, caches: AppCaches, facts: Data?, drafts: BookDrafts = BookDrafts(folder: nil)) {
         let template = BookTemplate(session, compiler: EsbuildTemplateCompiler.inApp(), checker: NativeTypeChecker.inApp(),
-                                    packages: NpmTemplatePackages.inApp(cache: caches.folder("template-dependencies")),
+                                    packages: InstalledTemplatePackages.inApp(cache: caches.folder("template-dependencies")),
                                     sdk: .inApp(),
                                     cache: TemplateBundleCache(folder: caches.folder("templates")))
         self.init(session, parts, template: template, syntheticPhotos: caches.folder("synthetic-photos"), isCopy: isCopy, pictures: pictures, photos: photos, facts: facts, drafts: drafts)

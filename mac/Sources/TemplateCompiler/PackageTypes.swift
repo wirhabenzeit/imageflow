@@ -1,6 +1,6 @@
-#if os(macOS)
 import Foundation
 import ImageFlowBookCore
+import ImageFlowTemplateBundles
 
 /// The type declarations of installed packages, as `vendor/types/` keeps them. TypeScript itself says which file an import
 /// means and which files that one reaches: its command line program, which here reads the installed packages and nothing else, and writes nothing.
@@ -33,7 +33,7 @@ struct PackageTypes: Sendable {
         guard !imports.isEmpty else { return found }
         let modules = base + "/node_modules/", saved = { (path: String) in "types/packages/" + path.dropFirst(modules.count) }
         let besides = { (name: String) -> String in
-            let package = NpmTemplatePackages.packageName(name)
+            let package = InstalledTemplatePackages.packageName(name)
             return "@types/" + (package.hasPrefix("@") ? package.dropFirst().replacingOccurrences(of: "/", with: "__") : package) + name.dropFirst(package.count)
         }
         let known = try resolve(imports + imports.map(besides), base)
@@ -172,4 +172,3 @@ enum EditorConfiguration {
         return list.filter { seen.insert($0).inserted }
     }
 }
-#endif

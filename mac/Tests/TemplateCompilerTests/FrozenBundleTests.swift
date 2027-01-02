@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import XCTest
+@testable import ImageFlowTemplateBundles
 @testable import ImageFlowTemplateCompiler
 
 /// The bundles that the Electron app's `bundleTemplate` made of four templates, written once from its last code on `main` (#794): those of the compatibility books, which never

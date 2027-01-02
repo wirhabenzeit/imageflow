@@ -5,7 +5,7 @@ import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowEditing
 import ImageFlowOpenBook
-@testable import ImageFlowTemplateCompiler
+@testable import ImageFlowTemplateBundles
 import XCTest
 
 /// Photos and texts are placed, and that is undone and repeated, by a host without a window, a compiler or a browser, as an iPad would be: it has the template as it was compiled elsewhere.

@@ -3,7 +3,7 @@ import ImageFlowBookCore
 @testable import ImageFlowLibrary
 @testable import ImageFlowSync
 @testable import ImageFlowSyncSchedule
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// The template library of one Mac, and what syncs it.
 final class LibraryMac: @unchecked Sendable {

@@ -1,5 +1,5 @@
 import Foundation
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 import XCTest
 @testable import ImageFlowLibrary
 

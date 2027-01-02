@@ -386,7 +386,7 @@ final class AgentsAppTests: AgentsTestCase {
         let old = try await ask("get_authoring_context").fields["sdk"] as? [String: Any]
         XCTAssertEqual(old?["snapshot"] as? String, "stale")
         XCTAssertEqual((old?["notice"] as? String)?.contains("rebuild_dependencies"), true)
-        // One without packages: npm would go to the internet for the starter's.
+        // One without packages: those of the starter somebody would have to install first.
         try repositoryText("docs/examples/minimal.tsx").write(to: template(document), atomically: true, encoding: .utf8)
         let rebuilt = try await ask("rebuild_dependencies").fields
         XCTAssertEqual(rebuilt["state"] as? String, "ready", "\(rebuilt)")

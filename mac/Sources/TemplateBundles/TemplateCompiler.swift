@@ -55,7 +55,7 @@ public struct TemplateCompileError: Error, Equatable, Sendable, LocalizedError {
 
     public init(message: String, problems: [Problem]) { self.message = message; self.problems = problems }
     /// One problem that is at no line of the template.
-    init(_ message: String) { self.init(message: message, problems: [Problem(message: message)]) }
+    package init(_ message: String) { self.init(message: message, problems: [Problem(message: message)]) }
 }
 
 /// The compiler gave no answer. This says nothing about the template, and the next attempt starts afresh.

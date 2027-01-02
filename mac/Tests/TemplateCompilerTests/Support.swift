@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import ImageFlowTemplateBundles
 @testable import ImageFlowTemplateCompiler
 
 let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../..").standardizedFileURL

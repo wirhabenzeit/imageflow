@@ -6,6 +6,7 @@ import ImageFlowPictures
 import ImageFlowSettings
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSchedule
+import ImageFlowTemplateBundles
 import ImageFlowTemplateCompiler
 import ImageFlowUI
 

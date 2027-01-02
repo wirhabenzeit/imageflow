@@ -1,6 +1,6 @@
-#if os(macOS)
 import Foundation
 import ImageFlowConcurrency
+import ImageFlowTemplateBundles
 
 /// Compiles with the native esbuild binary, as a child process per compile that ends with it. The child gets every file
 /// from here over its stdin: it is told of a folder that does not exist, starts with an empty environment and writes nothing.
@@ -87,4 +87,3 @@ private extension ChildProcess {
     }
     func send(_ packet: EsbuildPacket) throws { try send(packet.encoded) }
 }
-#endif

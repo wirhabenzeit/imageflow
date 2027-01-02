@@ -171,6 +171,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// The sheet that asks whether to trust the book's template with the sites it declares (BookTrust.swift).
     let trustQuestion = BookTrustQuestion()
     let conversionQuestion = ConversionSheet()
+    let packageInstallation = PackageInstallationSheet()
     /// What the user was told is not in the book, as it takes no edit.
     var toldNotTaken: Set<String> = []
     /// The book is being drawn for the first time.
@@ -628,6 +629,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         bookPresentation?.end()
         trustQuestion.dismiss()
         conversionQuestion.dismiss?()
+        packageInstallation.dismiss?()
         previews.end()
         details.end()
         editorBridge.end()

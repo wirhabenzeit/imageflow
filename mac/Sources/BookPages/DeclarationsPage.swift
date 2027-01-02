@@ -1,5 +1,5 @@
 import Foundation
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// The page that runs a compiled template to learn what it declares: `view=declarations` of src/render.tsx, in the page that draws sheets (`BuiltPage.render`). Nothing serves it: each of
 /// its requests is answered here, from that app and the one template, and all others are refused. It is given no photo, text or file of the book, and draws nothing.

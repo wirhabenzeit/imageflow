@@ -168,13 +168,13 @@ extension AgentSchema {
         "changedOutsideSinceLatest": array(string).says("Manifests on disk that differ from the newest checkpoint."),
     ])
     static let rebuildDependenciesResult = open([
-        "state": oneOf("ready", "installing").says("\"installing\" while npm is still installing; call again to wait for it."),
+        "state": oneOf("ready", "installing").says("\"installing\" while the packages are still being bundled; call again to wait for it."),
         "project": string,
         "packages": record(string).optional.says("Packages and versions in the new saved bundle."),
         "imports": array(string).optional.says("The package imports the new bundle provides."),
         "untyped": array(string).optional.says("Imports without type declarations; add their @types packages and rebuild."),
-        "reused": boolean.optional.says("npm did not run: an earlier install of the same package.json and lockfile was reused. The bundle is rebuilt either way, from the current sources of linked `file:` packages too."),
-        "lockfileUpdated": boolean.optional.says("npm updated template/package-lock.json."),
+        "reused": boolean.optional.says("Always true: ImageFlow runs no npm. Linked `file:` packages are bundled from their current sources."),
+        "lockfileUpdated": boolean.optional.says("template/package-lock.json is now the one npm wrote with the installation."),
         "leftoverNodeModules": boolean.optional.says("template/node_modules exists. The book does not use it; ask the user before deleting it."),
         "notice": string.optional,
     ])

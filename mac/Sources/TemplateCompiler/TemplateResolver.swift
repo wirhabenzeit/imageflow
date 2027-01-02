@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowTemplateBundles
 
 /// What each import of a template means: a file of the template, a package saved in `vendor/`, or a module the app gives.
 /// Nothing else can be reached. The files behind a relative path are looked for as esbuild does on a disk.

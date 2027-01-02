@@ -5,7 +5,7 @@ import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowBookCheck
 import ImageFlowPictures
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// What a window is told of the drawings of its book (`LocalDrawings.observe`), besides that there is another one (`BookEditing.Event.drawn`).
 @MainActor

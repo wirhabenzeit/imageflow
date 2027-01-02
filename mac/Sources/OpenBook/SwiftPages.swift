@@ -6,7 +6,7 @@ import ImageFlowBookPages
 import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPictures
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 extension Bundle {
     /// A file or folder that the build puts into the app: in `Contents/Resources` on a Mac, beside the program on an iPad.

@@ -5661,7 +5661,7 @@
   {
    "name": "rebuild_dependencies",
    "title": "Rebuild template dependencies",
-   "description": "Install the npm packages listed in template/package.json outside the book, in a cache ImageFlow manages, and bundle the ones the template imports into template/vendor/, which is all the book renders. Call it after changing template/package.json or adding a package import; never run npm install in template/. A long install answers state \"installing\": call again until it is \"ready\", then check_book.",
+   "description": "Bundle the npm packages the template imports into template/vendor/, which is all the book renders. Call it after changing template/package.json or adding a package import. ImageFlow installs nothing: a PACKAGES_NOT_INSTALLED error has the command that installs them outside the book. Run it in a shell as given and call again, then check_book. Never run npm install in template/.",
    "inputSchema": {
     "type": "object",
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5695,7 +5695,7 @@
        "ready",
        "installing"
       ],
-      "description": "\"installing\" while npm is still installing; call again to wait for it."
+      "description": "\"installing\" while the packages are still being bundled; call again to wait for it."
      },
      "project": {
       "type": "string"
@@ -5726,11 +5726,11 @@
      },
      "reused": {
       "type": "boolean",
-      "description": "npm did not run: an earlier install of the same package.json and lockfile was reused. The bundle is rebuilt either way, from the current sources of linked `file:` packages too."
+      "description": "Always true: ImageFlow runs no npm. Linked `file:` packages are bundled from their current sources."
      },
      "lockfileUpdated": {
       "type": "boolean",
-      "description": "npm updated template/package-lock.json."
+      "description": "template/package-lock.json is now the one npm wrote with the installation."
      },
      "leftoverNodeModules": {
       "type": "boolean",

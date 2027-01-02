@@ -1,32 +1,30 @@
-#if os(macOS)
 import CryptoKit
 import Foundation
 import ImageFlowBookCore
 import ImageFlowConcurrency
+import ImageFlowTemplateBundles
 import Synchronization
 
-/// Rebuilds a template's saved packages with the user's npm (`NpmInstaller`), the app's esbuild and its TypeScript: `rebuildTemplateDependencies` of the Electron
-/// app, file for file. No code of a package runs.
-public struct NpmTemplatePackages: TemplatePackages {
+/// Rebuilds a template's saved packages from where its author installed them (`PackageCheckout`), with the app's esbuild and its TypeScript, which only read them.
+/// It needs no Node and no npm, and no code of a package runs.
+public struct InstalledTemplatePackages: TemplatePackages {
     private let cache: URL
     private let compiler: EsbuildTemplateCompiler
     private let types: PackageTypes
-    private let installer: NpmInstaller
 
-    /// `cache` is where packages are installed; `typeScript` is the program of `NativeTypeChecker`.
-    public init(cache: URL, esbuild: URL, typeScript: URL) { self.init(cache: cache, esbuild: esbuild, typeScript: typeScript, installer: .shared) }
-    init(cache: URL, esbuild: URL, typeScript: URL, installer: NpmInstaller) {
+    /// `cache` has the folders to install in; `typeScript` is the program of `NativeTypeChecker`.
+    public init(cache: URL, esbuild: URL, typeScript: URL) {
         // Far more than a template: maplibre-gl takes half a second.
-        (self.cache, compiler, types, self.installer) = (cache, EsbuildTemplateCompiler(executable: esbuild, timeLimit: 120), PackageTypes(executable: typeScript), installer)
+        (self.cache, compiler, types) = (cache, EsbuildTemplateCompiler(executable: esbuild, timeLimit: 120), PackageTypes(executable: typeScript))
     }
 
     /// With what mac/build.sh puts into the app.
-    public static func inApp(cache: URL, _ bundle: Bundle = .main) -> NpmTemplatePackages {
+    public static func inApp(cache: URL, _ bundle: Bundle = .main) -> InstalledTemplatePackages {
         let helpers = bundle.bundleURL.appendingPathComponent("Contents/Helpers")
-        return NpmTemplatePackages(cache: cache, esbuild: helpers.appendingPathComponent("esbuild"), typeScript: helpers.appendingPathComponent("tsc"))
+        return InstalledTemplatePackages(cache: cache, esbuild: helpers.appendingPathComponent("esbuild"), typeScript: helpers.appendingPathComponent("tsc"))
     }
 
-    public func build(for template: URL) async throws -> PackageBuild {
+    public func build(for template: URL, installedIn chosen: URL?) async throws -> PackageBuild {
         do {
             let imports = try await imports(of: TemplateSnapshot(folder: template))
             guard !imports.isEmpty else { return PackageBuild() }
@@ -37,8 +35,10 @@ public struct NpmTemplatePackages: TemplatePackages {
             let own = imports.filter { ["react", "react-dom", "imageflow"].contains(Self.packageName($0)) }
             guard own.isEmpty else { throw TemplatePackagesFailure.invalid("ImageFlow provides React and imageflow; import them directly, not " + own.joined(separator: ", ") + ".") }
             try Self.checkLinkedEntries(template)
-            let installation = try await installer.install(template, cache: cache)
-            return try await bundle(imports, of: installation, for: template)
+            let checkout = try chosen.map { try PackageCheckout(at: $0, of: template) } ?? PackageCheckout(of: template, cache: cache)
+            let build = try await bundle(imports, of: checkout, for: template)
+            checkout.keep()
+            return build
         } catch let failure as TemplateCompilerFailure {
             guard case .unavailable = failure else { throw TemplatePackagesFailure.failed(failure.localizedDescription) }
             throw TemplatePackagesFailure.unavailable(failure.localizedDescription)
@@ -107,9 +107,9 @@ public struct NpmTemplatePackages: TemplatePackages {
         ])
     }
 
-    private func bundle(_ imports: [String], of installation: NpmInstaller.Installation, for template: URL) async throws -> PackageBuild {
+    private func bundle(_ imports: [String], of checkout: PackageCheckout, for template: URL) async throws -> PackageBuild {
         // As esbuild and TypeScript name what they find.
-        guard let base = TemplateSnapshot.realPath(installation.folder.path) else { throw TemplatePackagesFailure.failed("The installed packages are gone. Rebuild again.") }
+        guard let base = TemplateSnapshot.realPath(checkout.folder.path) else { throw TemplatePackagesFailure.failed("The installed packages are gone. Rebuild again.") }
         let modules = base + "/node_modules/", output = base + "/.vendor/modules"
         let response = try await compiler.build(Self.request(imports, base: base, output: output))
         do { try EsbuildBuild.check(response, "The template's packages could not be bundled. ") } catch let error as TemplateCompileError { throw TemplatePackagesFailure.failed(error.message) }
@@ -139,8 +139,8 @@ public struct NpmTemplatePackages: TemplatePackages {
 
         let declared = try await offMain { [types] in try types.collect(imports.filter { !$0.hasSuffix(".css") }, base: base) }
         vendor.merge(declared.files) { $1 }
-        // The template may have changed while npm was at work.
-        let lockfile = installation.lockfile ?? (try? Data(contentsOf: template.appendingPathComponent("package-lock.json")))
+        // The template may have changed meanwhile.
+        let lockfile = checkout.lockfile ?? (try? Data(contentsOf: template.appendingPathComponent("package-lock.json")))
         let manifest = Record([
             ("version", .number(1)), ("lockfile", .string(lockfile.map { hexadecimal(SHA256.hash(data: $0)) } ?? "")), ("packages", .record(packages)), ("modules", .record(entries)),
             ("untyped", .list(declared.untyped.map { .string($0) })), ("licenses", .record(licenses)), ("licenseNames", .record(licenseNames)),
@@ -149,9 +149,8 @@ public struct NpmTemplatePackages: TemplatePackages {
         vendor["manifest.json"] = Data(JSONText.file(manifest))
         // Packages keep declarations in folders such as dist/ that ignore rules commonly drop; the saved bundle must be kept whole.
         vendor[".gitignore"] = Data("# The saved dependency bundle of this template (ImageFlow ADR 0006). Keep every file.\n!*\n".utf8)
-        return PackageBuild(vendor: vendor, lockfile: installation.lockfile,
+        return PackageBuild(vendor: vendor, lockfile: checkout.lockfile,
                             editorConfiguration: EditorConfiguration.updated(template, declared.editorPaths, hasGlobals: vendor["types/globals.d.ts"] != nil),
-                            packages: Dictionary(packages.fields.map { ($0.key, $0.value.string ?? "") }) { $1 }, imports: imports, untyped: declared.untyped, isReused: installation.isReused)
+                            packages: Dictionary(packages.fields.map { ($0.key, $0.value.string ?? "") }) { $1 }, imports: imports, untyped: declared.untyped)
     }
 }
-#endif

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import ImageFlowTemplateBundles
 @testable import ImageFlowTemplateCompiler
 
 /// The compiler and the declarations the repository's `npm ci` installs, which mac/build.sh puts into the app.

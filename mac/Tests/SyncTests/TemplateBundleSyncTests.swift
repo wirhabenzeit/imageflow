@@ -1,7 +1,7 @@
 import XCTest
 @testable import ImageFlowSync
 @testable import ImageFlowSyncCloudKit
-@testable import ImageFlowTemplateCompiler
+@testable import ImageFlowTemplateBundles
 
 /// As the app has to say it: neither module knows the other.
 extension PrecompiledTemplateBundles: SyncTemplateBundles {}

@@ -1,5 +1,5 @@
 // The compiled template that a Mac stores beside a synced book, `bundles/<templateHash>-v1.templatebundle` (docs/decisions/0012-sync-backend-and-library.md, section 4): what the app itself
-// draws the book with. The file is the app's `TemplateBundle.encoded` (mac/Sources/TemplateCompiler/TemplateBundleFile.swift): a line with the SHA-256 of all that follows, a line of JSON that
+// draws the book with. The file is the app's `TemplateBundle.encoded` (mac/Sources/TemplateBundles/TemplateBundleFile.swift): a line with the SHA-256 of all that follows, a line of JSON that
 // says what is in it, and the bytes of the files one after the other.
 import { z } from 'zod';
 import type { BuiltTemplate } from './template-build';

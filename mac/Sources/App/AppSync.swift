@@ -10,7 +10,7 @@ import ImageFlowSync
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 import ImageFlowUI
 import Network
 import Observation

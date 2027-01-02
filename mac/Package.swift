@@ -11,17 +11,17 @@ let package = Package(
         .library(name: "ImageFlowAgentLink", targets: ["ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowBookCore"]),
         // For the app (ImageFlow.xcodeproj): the modules it imports.
         .library(name: "ImageFlowModules", targets: ["ImageFlowConcurrency", "ImageFlowLocations", "ImageFlowSettings", "ImageFlowPictures", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing",
-            "ImageFlowTemplateCompiler", "ImageFlowLibrary", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup",
+            "ImageFlowTemplateBundles", "ImageFlowTemplateCompiler", "ImageFlowLibrary", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup",
             "ImageFlowBookCheck", "ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowAgentTools", "ImageFlowUI", "ImageFlowUpdates", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowMacViews",
             "ImageFlowAppSupport", "ImageFlowOpenBook", "ImageFlowPanels", "ImageFlowLiveEditor", "ImageFlowWebPages", "ImageFlowLegacyImport"]),
         // What a future iPad app would share, to build for the iOS simulator as a whole. This is the list of the portable modules, and the only one:
         // mac/check-ios.mjs reads it and builds the scheme of this name. Nothing of the Electron app is in it: the Mac adds that (mac/Sources/App/DocumentLaunch+Legacy.swift).
-        .library(name: "ImageFlowPortable", targets: ["ImageFlowConcurrency", "ImageFlowLocations", "ImageFlowSettings", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowPageChannel", "ImageFlowTemplateCompiler",
+        .library(name: "ImageFlowPortable", targets: ["ImageFlowConcurrency", "ImageFlowLocations", "ImageFlowSettings", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowPageChannel", "ImageFlowTemplateBundles",
             "ImageFlowEditing", "ImageFlowBookPages", "ImageFlowBookCheck", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowLibrary",
             "ImageFlowSyncSetup", "ImageFlowAppSupport", "ImageFlowUI", "ImageFlowOpenBook", "ImageFlowPanels", "ImageFlowLiveEditor", "ImageFlowPhotosLibrary", "ImageFlowWebPages"]),
     ],
     targets: [
-        .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowConcurrency", "ImageFlowLocations", "ImageFlowBook", "ImageFlowBookCheck", "ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowTemplateCompiler"], path: "Sources/OpenBook"),
+        .target(name: "ImageFlowOpenBook", dependencies: ["ImageFlowConcurrency", "ImageFlowLocations", "ImageFlowBook", "ImageFlowBookCheck", "ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowPhotosLibrary", "ImageFlowPictures", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowTemplateBundles"], path: "Sources/OpenBook"),
         // What the panels of a window show of an open book, read from the book and the declarations of its template. The views are in ImageFlowUI.
         .target(name: "ImageFlowPanels", dependencies: ["ImageFlowAppSupport", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowConcurrency", "ImageFlowEditing", "ImageFlowOpenBook", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowUI"], path: "Sources/Panels"),
         // The sheet that is live in an editor's page: what the page tells of and is asked for, the picture of a sheet that leaves it, and the previews of the others. Whatever shows it, and
@@ -52,9 +52,12 @@ let package = Package(
         // All that reads what the Electron app left on a Mac. It goes from the app whole (#803).
         .target(name: "ImageFlowLegacyImport", dependencies: ["ImageFlowConcurrency", "ImageFlowBook", "ImageFlowLibrary", "ImageFlowSettings", "ImageFlowBookCore"], path: "Sources/LegacyImport"),
         .target(name: "ImageFlowEditing", dependencies: ["ImageFlowBook", "ImageFlowBookCore"], path: "Sources/Editing"),
-        .target(name: "ImageFlowTemplateCompiler", dependencies: ["ImageFlowConcurrency", "ImageFlowBookCore"], path: "Sources/TemplateCompiler"),
-        .target(name: "ImageFlowLibrary", dependencies: ["ImageFlowConcurrency", "ImageFlowLocations", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowTemplateCompiler", "ImageFlowSync", "ImageFlowSyncSchedule"], path: "Sources/Library"),
-        .target(name: "ImageFlowBookPages", dependencies: ["ImageFlowConcurrency", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Sources/BookPages"),
+        // The files of a template and its compiled bundle, with the cache of these, and what compiles and checks one, as interfaces: all that an app needs to show books whose bundle came with them.
+        .target(name: "ImageFlowTemplateBundles", dependencies: ["ImageFlowBookCore"], path: "Sources/TemplateBundles"),
+        // Only on the Mac: compiles templates, checks their types and bundles their packages with the esbuild and the TypeScript of the app, which are child processes.
+        .target(name: "ImageFlowTemplateCompiler", dependencies: ["ImageFlowConcurrency", "ImageFlowBookCore", "ImageFlowTemplateBundles"], path: "Sources/TemplateCompiler"),
+        .target(name: "ImageFlowLibrary", dependencies: ["ImageFlowConcurrency", "ImageFlowLocations", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowTemplateBundles", "ImageFlowSync", "ImageFlowSyncSchedule"], path: "Sources/Library"),
+        .target(name: "ImageFlowBookPages", dependencies: ["ImageFlowConcurrency", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowTemplateBundles"], path: "Sources/BookPages"),
         // What the Book check says of what pages found: for the app's panel, the notice of an export and the agents' tools.
         .target(name: "ImageFlowBookCheck", dependencies: ["ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowPageChannel"], path: "Sources/BookCheck"),
         .target(name: "ImageFlowSync", dependencies: ["ImageFlowConcurrency", "ImageFlowBook", "ImageFlowBookCore"], path: "Sources/Sync", exclude: ["CloudKit"]),
@@ -65,7 +68,7 @@ let package = Package(
         .target(name: "ImageFlowAgents", dependencies: ["ImageFlowBookCore"], path: "Sources/Agents",
             resources: [.copy("Resources/template-api.json")]),
         .target(name: "ImageFlowAgentLink", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Sources/AgentLink"),
-        .target(name: "ImageFlowAgentTools", dependencies: ["ImageFlowConcurrency", "ImageFlowLocations", "ImageFlowLibrary", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCheck", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Sources/AgentTools"),
+        .target(name: "ImageFlowAgentTools", dependencies: ["ImageFlowConcurrency", "ImageFlowLocations", "ImageFlowLibrary", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCheck", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowPictures", "ImageFlowTemplateBundles"], path: "Sources/AgentTools"),
         .testTarget(name: "UITests", dependencies: ["ImageFlowUI", "ImageFlowUIChecks", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowPageChannel", "ImageFlowSettings", "ImageFlowSyncSetup", "ImageFlowBookCheck", "ImageFlowPictures", "ImageFlowSync"], path: "Tests/UITests"),
         .testTarget(name: "SettingsTests", dependencies: ["ImageFlowSettings"], path: "Tests/SettingsTests"),
         .testTarget(name: "UpdatesTests", dependencies: ["ImageFlowSettings", "ImageFlowUpdates", "ImageFlowUI"], path: "Tests/UpdatesTests"),
@@ -77,15 +80,15 @@ let package = Package(
         .testTarget(name: "LegacyImportTests", dependencies: ["ImageFlowLegacyImport", "ImageFlowLibrary", "ImageFlowSettings", "ImageFlowUI"], path: "Tests/LegacyImportTests"),
         .testTarget(name: "BookCoreTests", dependencies: ["ImageFlowBookCore"], path: "Tests/BookCoreTests", exclude: ["Fixtures"]),
         .testTarget(name: "EditingTests", dependencies: ["ImageFlowConcurrency", "ImageFlowEditing", "ImageFlowLegacyImport", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/EditingTests", exclude: ["Fixtures"]),
-        .testTarget(name: "LibraryTests", dependencies: ["ImageFlowLibrary", "ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowTemplateCompiler"], path: "Tests/LibraryTests"),
-        .testTarget(name: "BookPagesTests", dependencies: ["ImageFlowBookPages", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Tests/BookPagesTests", exclude: ["Fixtures"]),
+        .testTarget(name: "LibraryTests", dependencies: ["ImageFlowLibrary", "ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowTemplateBundles"], path: "Tests/LibraryTests"),
+        .testTarget(name: "BookPagesTests", dependencies: ["ImageFlowBookPages", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowTemplateBundles"], path: "Tests/BookPagesTests", exclude: ["Fixtures"]),
         .testTarget(name: "BookCheckTests", dependencies: ["ImageFlowBookCheck", "ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowPageChannel"], path: "Tests/BookCheckTests"),
-        .testTarget(name: "TemplateCompilerTests", dependencies: ["ImageFlowTemplateCompiler"], path: "Tests/TemplateCompilerTests", exclude: ["Fixtures"]),
-        .testTarget(name: "SyncTests", dependencies: ["ImageFlowLocations", "ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowLibrary", "ImageFlowTemplateCompiler", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSettings", "ImageFlowSyncSetup", "ImageFlowSyncCloudKit", "ImageFlowPictures", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/SyncTests"),
+        .testTarget(name: "TemplateCompilerTests", dependencies: ["ImageFlowTemplateBundles", "ImageFlowTemplateCompiler"], path: "Tests/TemplateCompilerTests", exclude: ["Fixtures"]),
+        .testTarget(name: "SyncTests", dependencies: ["ImageFlowLocations", "ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowLibrary", "ImageFlowTemplateBundles", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSettings", "ImageFlowSyncSetup", "ImageFlowSyncCloudKit", "ImageFlowPictures", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/SyncTests"),
         .testTarget(name: "AgentsTests", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentsTests", exclude: ["Fixtures"]),
-        .testTarget(name: "AgentToolsTests", dependencies: ["ImageFlowConcurrency", "ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookCheck", "ImageFlowBookPages", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Tests/AgentToolsTests", exclude: ["Fixtures"]),
+        .testTarget(name: "AgentToolsTests", dependencies: ["ImageFlowConcurrency", "ImageFlowAgentTools", "ImageFlowAgents", "ImageFlowEditing", "ImageFlowBookCheck", "ImageFlowBookPages", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPageChannel", "ImageFlowPictures", "ImageFlowTemplateBundles"], path: "Tests/AgentToolsTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentLinkTests", dependencies: ["ImageFlowAgentLink", "ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentLinkTests"),
-        .testTarget(name: "OpenBookTests", dependencies: ["ImageFlowUIChecks", "ImageFlowOpenBook", "ImageFlowPanels", "ImageFlowConcurrency", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowPageChannel", "ImageFlowTemplateCompiler", "ImageFlowUI", "ImageFlowBookCheck", "ImageFlowBookPages"], path: "Tests/OpenBookTests"),
+        .testTarget(name: "OpenBookTests", dependencies: ["ImageFlowUIChecks", "ImageFlowOpenBook", "ImageFlowPanels", "ImageFlowConcurrency", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowPageChannel", "ImageFlowTemplateBundles", "ImageFlowUI", "ImageFlowBookCheck", "ImageFlowBookPages"], path: "Tests/OpenBookTests"),
         .testTarget(name: "LiveEditorTests", dependencies: ["ImageFlowLiveEditor", "ImageFlowBookCore", "ImageFlowBookPages", "ImageFlowConcurrency", "ImageFlowOpenBook", "ImageFlowPageChannel", "ImageFlowUI"], path: "Tests/LiveEditorTests"),
         .testTarget(name: "WebPagesTests", dependencies: ["ImageFlowWebPages", "ImageFlowBookPages", "ImageFlowLiveEditor", "ImageFlowOpenBook", "ImageFlowPageChannel"], path: "Tests/WebPagesTests"),
         // For ImageFlowAppTests of ImageFlow.xcodeproj, whose host is the app. Here they are only compiled, and skip themselves.

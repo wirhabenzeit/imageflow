@@ -1,5 +1,5 @@
-#if os(macOS)
 import Foundation
+import ImageFlowTemplateBundles
 import Synchronization
 
 /// A helper of the app as a child process with its two pipes and an empty environment. `end` may be called from any thread, the rest from one.
@@ -71,4 +71,3 @@ final class ChildProcess: Sendable {
         }
     }
 }
-#endif
