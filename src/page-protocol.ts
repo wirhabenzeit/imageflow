@@ -12,9 +12,64 @@ import type { Asks, AskTypes } from './protocol-schema';
 import { renderAsks } from './render-protocol';
 import { maxPageMessage, maxPageRequests, pageProtocolVersion, pageRequestTimeoutMs } from './page-channel';
 
-/** One operation of `apply_book_changes`, or one that only the app's own editors ask for: a `Record` of BookCore in Swift, which `EditOperation` reads. mac/Sources/Agents/CommandSchemas.swift
- * says what the fields of each are; the rules check them, and refuse one in words. */
-const editOperation = named('EditOperation', z.looseObject({ op: string }));
+/** Where an operation is: a spread, or one of its pages, or the cover. */
+const sheetAddress = { spread: string.optional(), cover: z.literal(true).optional(), page: page.optional() };
+/** The box an operation is on. */
+const boxAddress = { ...sheetAddress, box: string };
+const dropAddress = named('EditDropAddress', z.object({ ...sheetAddress, box: string.optional(), /** A photo set, which takes the photo as its last. */ set: string.optional() }));
+const turn = z.enum(['left', 'right', 'flip-horizontal', 'flip-vertical']);
+/** The operations a page asks for, with the fields of each: some of those of `apply_book_changes`, and some that only the app's own editors have. `EditOperation` of
+ * BookCore in Swift, which reads them as strictly (`EditOperation+Record.swift`): mac/Tests/BookCoreTests/PageOperationTests.swift and tests/page-operations.test.ts read the same samples. */
+export const editOperation = named('EditOperation', z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('set_parameter'), scope: z.enum(['document', 'cover', 'spread', 'box', 'element']), ...sheetAddress, owner: string.optional(), key: string, value: jsonValue }),
+  z.strictObject({ op: z.literal('set_crop'), ...boxAddress, centerX: number, centerY: number, zoom: number }),
+  z.strictObject({ op: z.literal('turn_photo'), ...boxAddress, by: turn }),
+  z.strictObject({ op: z.literal('clear_box'), ...boxAddress }),
+  z.strictObject({ op: z.literal('assign_source'), ...boxAddress, kind: z.enum(['photo', 'text']), source: string }),
+  z.strictObject({ op: z.literal('drag_content'), from: dropAddress, to: dropAddress }),
+  z.strictObject({ op: z.literal('swap_content'), from: dropAddress, to: dropAddress }),
+]));
+/** What changed from one book to the next, as far as a page can take it in place: `LiveChange` of BookCore, with the new data. Where the sheets are as they were in the book before, nothing
+ * is said of them. What is in a spread is the book's format (src/project.ts). */
+const bookChange = named('PageBookChange', z.object({
+  spreads: z.array(named('PageChangedSpread', z.object({ index: int, id: string, state: jsonValue }))).optional(),
+  moved: named('PageMovedSpread', z.object({ id: string, from: int, to: int })).optional(),
+  /** Of the spreads before, `count` from `start` on make way for these. */
+  replaced: named('PageReplacedSpreads', z.object({ start: int, count: int, ids: z.array(string) })).optional(),
+  /** The parameters of the whole document; no `value` for one that has the template's default again. */
+  parameters: z.array(named('PageChangedParameter', z.object({ key: string, value: jsonValue.optional() }))).optional(),
+  /** The cover is another one; no `state`: the book has none any more. */
+  cover: named('PageChangedCover', z.object({ state: jsonValue.optional() })).optional(),
+  /** Other members of the book, such as its title; no `value` for one that it has no longer. */
+  fields: z.array(named('PageChangedField', z.object({ key: string, value: jsonValue.optional() }))).optional(),
+  /** What is said of the photos, texts and files is another, which a page does not take in place. */
+  sources: boolean.optional(),
+}));
+/** What the user does in the bar of the open editor, which the app draws. */
+const editBarAction = named('EditBarAction', z.discriminatedUnion('name', [
+  /** The crop's zoom, about the middle of the frame. `final`: the slider was let go. */
+  z.object({ name: z.literal('zoom'), value: number, final: boolean }),
+  /** By a factor, about a point of the page. */
+  z.object({ name: z.literal('zoomStep'), factor: number, x: number, y: number }),
+  z.object({ name: z.literal('reset') }),
+  z.object({ name: z.literal('turn'), by: turn }),
+  /** Values of the crop; those left out stay. */
+  z.object({ name: z.literal('place'), centerX: number.optional(), centerY: number.optional(), zoom: number.optional() }),
+  z.object({ name: z.literal('remove') }),
+  /** One of the marks of `EditBarButton`. */
+  z.object({ name: z.literal('format'), mark: string }),
+  /** A control of the bar of an element or a popover (`EditBarAction` of src/edit-bar.ts). */
+  z.object({ name: z.literal('item'), item: string, revision: int, value: jsonValue.optional() }),
+  /** Puts this text in place of the one that is typed, as one step of its Undo: a backup that the user takes. */
+  z.object({ name: z.literal('replace'), text: string }),
+  /** The user goes on typing, after the app has asked or said something. */
+  z.object({ name: z.literal('keep') }),
+  z.object({ name: z.literal('done') }),
+  /** Escape in a field of the bar. */
+  z.object({ name: z.literal('cancel') }),
+  /** Closes the editor without what it has not saved. */
+  z.object({ name: z.literal('discard') }),
+]));
 /** A `Record` of BookCore in Swift, which `EditBarDescription` reads. */
 const editBar = named('EditBar', editBarSchema);
 
@@ -31,9 +86,12 @@ const editBarButton = named('EditBarButton', z.object({
 }));
 /** A rectangle in the page's CSS pixels. */
 const editBarRect = named('EditBarRect', z.object({ x: number, y: number, width: number, height: number }));
-/** The text typed into an open inline editor, as the page backs it up (src/inline-draft.ts): the field it belongs to (the
- * page's backup key), the editor session that typed it, the text and the text the field had when it opened. */
+/** The text typed into an open inline editor, which the app keeps a backup of (mac/Sources/OpenBook/BookDrafts.swift): the field it belongs to
+ * (`textField` of src/inline-text.ts), the editor session that typed it, the text and the text the field had when it opened. */
 const editBarDraft = named('EditBarDraft', z.object({ field: string, session: string, text: string, before: string }));
+/** Why what is typed is not saved, which the app tells the user in its own words (`EditBarNote` of mac/Sources/UI). `detail`: what the page knows of it in words, such as a limit of the template. */
+const editBarProblem = named('EditBarProblem', z.object({
+  kind: z.enum(['invalid', 'changed', 'paused', 'not-saved', 'no-answer', 'failed']), detail: string.optional() }));
 /** Which editor is open on the page and what the native edit bar shows for it. Only `kind` and `version` are always
  * there; the crop editor and the text editor each send the fields they have. `version` grows with every change. */
 const editBarReport = named('EditBarReport', z.object({
@@ -53,6 +111,12 @@ const editBarReport = named('EditBarReport', z.object({
   spread: string.optional(), page: string.optional(), box: string.optional(), attached: z.array(string).optional(),
   // The text editor.
   buttons: z.array(editBarButton).optional(), draft: editBarDraft.optional(),
+  /** Escape was pressed over what is typed and not saved: the app asks whether it is to go. */
+  asksToDiscard: boolean.optional(), problem: editBarProblem.optional(),
+  /** The text takes another one (`replace`). */
+  takesText: boolean.optional(),
+  /** Of a caption: on how many other pages its photo is, which then have it too. */
+  elsewhere: string.optional(),
   /** The bar of an element or a popover. */
   bar: editBar.optional(),
 }));
@@ -65,14 +129,6 @@ const ping = () => z.object({
   length: int.optional(),
 });
 const pong = named('PagePong', z.object({ text: string }));
-
-/** An entry of a menu the app shows for the page (mac/web/page-menus.ts). One without `id` and `submenu` is a separator. */
-const pageMenuItem = named('PageMenuItem', z.object({
-  id: string.optional(), label: string.optional(), enabled: boolean.optional(),
-  /** Shows the menu's checkmark. */
-  checked: boolean.optional(),
-  get submenu() { return z.array(pageMenuItem).optional(); },
-}));
 
 /** What is marked on the selected sheet, once the page shows it with the layout it has: by page on a sheet shown as pages. The Inspector leaves out
  * the settings that are edited on the page, and lists the marked texts. */
@@ -102,6 +158,9 @@ const pageEditBasis = named('PageEditBasis', z.object({
  * is not carried out any more, now or later, and refused as `NOT_MADE`. So is one with a lower number than an edit that came before it. */
 const answerOnly = boolean.optional();
 
+/** The backup of what was typed for this edit, which goes once the book has it. */
+const editedDraft = named('EditedDraft', z.object({ field: string, session: string })).optional();
+
 /** How an edit the page asked for ended. `label` is what Undo calls it; `code` and `message` say why it was refused. */
 const pageEditAnswer = named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }));
 
@@ -116,33 +175,27 @@ export const appAsks = {
    *
    * The answer comes when the page has been given what the edit changed (`applyChange`). `label` is what Undo calls it;
    * `code` and `message` say why it was refused. */
-  requestEdit: asks({ operationId: string, basedOn: string, operations: z.array(editOperation), label: string.optional(), expects: pageEditBasis.optional(), answerOnly },
+  requestEdit: asks({ operationId: string, basedOn: string, operations: z.array(editOperation), label: string.optional(), expects: pageEditBasis.optional(), draft: editedDraft, answerOnly },
     pageEditAnswer),
   /** The caption typed for the photo in a box, over `before`: the caption that was shown, the book's or the photo's own. The app saves it for the photo if the box
-   * still holds the photo in this layout and the book has no other caption by then, and switches on that the box prints it if it is the photo's first. With
-   * `ofPhoto` it was typed for the photo itself, beside the page: it is saved whatever the box holds by then, and only the switch is a matter of the box.
+   * still holds the photo in this layout and the book has no other caption by then, and switches on that the box prints it if it is the photo's first.
    * Answered as `requestEdit`. */
   saveCaption: asks({ operationId: string, photo: string, caption: string, before: string, spread: string, page: page.optional(), layout: string, box: string, label: string.optional(),
-    ofPhoto: boolean.optional(), answerOnly },
+    draft: editedDraft, answerOnly },
     pageEditAnswer),
-  /** Shows a menu of the system at the pointer. The answer comes when it closes: the entry that was chosen, if there is one. */
-  showMenu: asks({ items: z.array(pageMenuItem),
-    /** It is the menu of the selected sheet: the app adds Check This Spread where its Book check found something there. */
-    sheet: z.boolean().optional() },
-    named('PageMenuChoice', z.object({ id: string.optional() }))),
+  /** The menu of the system at the pointer, for what was clicked on: a box, or the sheet. The app makes it and does what is chosen. `ok`: it has one for this.
+   * `isEditing`: an editor is open on the sheet. */
+  contextMenu: asks({ spread: string, page: page.optional(), isEditing: boolean,
+    /** `canCrop`: the photo in it can be selected on the page. */
+    box: named('PageMenuBox', z.object({ id: string, kind: z.enum(['photo', 'text']), canCrop: boolean })).optional() }, done),
+  /** The user clicked the printed caption of the photo in this box, where it is too small or turned to be typed: the app has a field for it. `ok`: it shows. */
+  editCaption: asks({ spread: string, page: page.optional(), box: string }, done),
   /** What the window's canvas draws over its sheets and says of the cover, which the page works out from the template
    * (mac/web/sheet/canvasGuides.ts). Sent when it changes. */
   canvasInfo: asks({ spread: z.array(canvasGuide), cover: z.array(canvasGuide), coverLabel: string }, done),
-  /** One of `spreadCommands` (src/commands.ts), chosen on the page for this spread: the window's own command of that name does it.
-   * `ok`: the window has the spread and began. */
-  spreadCommand: asks({ command: string, spread: string }, done),
-  /** A layout chosen on the page for this spread, or for one of its pages, as a choice of the window's Layouts panel: the app works out what it changes.
-   * `ok`: the window has the spread and began. */
-  chooseLayout: asks({ spread: string, page: page.optional(), layout: string }, done),
-  /** Shows the book in its presentation, from this spread (or `.cover`) on: ⇧W while the page has the keys. `ok`: it is shown. */
-  startPresentation: asks({ spread: string }, done),
-  /** An arrow key on the canvas while no editor is open: the app, which decides what sheet is shown, steps to the next page or sheet. */
-  arrowKey: asks({ key: z.enum(['up', 'down', 'left', 'right']) }, done),
+  /** A key on the canvas while no editor is open. What it does is the app's: the arrows step to the next page or sheet, Delete takes the spread out of the book, and ⇧W (with ⌥ from
+   * the beginning) shows the presentation. */
+  canvasKey: asks({ key: z.enum(['up', 'down', 'left', 'right', 'delete', 'present', 'present-from-start']), spread: string }, done),
   /** What the page has to tell the user, which the window says below its canvas. `isError`: something did not work. A request, since each one counts. */
   showNotice: asks({ text: string, isError: boolean }, done),
   /** What a text box's menus do with the book's text or photo itself: `edit` and `open` open its file in its app, `open-app` in the one it is linked from.
@@ -157,24 +210,17 @@ export const appAsks = {
 export const pageAsks = {
   /** For tests and measurements: nothing in the product sends it. */
   ping: { params: ping(), result: pong },
-  /** One action of the open crop or text editor's bar: `zoom` {value, final?}, `zoomStep` {factor, x, y}, `reset`, `turn`
-   * {by: 90, -90, 'flip-horizontal' or 'flip-vertical'}, `place` {centerX, centerY, zoom}, `remove`, `caption`, `format` {id}, `item`
-   * {itemId, revision, value?}, `done`, `cancel` or `discard` (mac/web/sheet/editBar.ts). */
-  editBarAction: asks({ name: string, payload: z.record(string, jsonValue).optional() }, done),
+  /** One action in the bar of the open editor. `ok`: an editor is open and took it. */
+  editBarAction: asks({ action: editBarAction }, done),
   /** Opens the editor a click on a box, element or inline text of the open sheet would open. */
   selectOwner: asks({ type: string, id: string, edits: z.array(string).optional(), occurrence: int.optional(), page: page.optional() },
     named('PageSelection', z.object({ opened: boolean, reason: string.optional(), kind: string.optional(), label: string.optional() }))),
   /** Opens one of the template's document editors by name. */
   openEditor: asks({ editor: string }, named('PageOpenedEditor', z.object({ opened: boolean }))),
-  /** The page's backups of typed text, as the JSON it keeps (src/inline-draft.ts); null when it has none. */
-  readDrafts: asks({}, named('PageDrafts', z.object({ json: string.nullable() }))),
-  /** Adds the app's own backups to the page's. */
-  addDrafts: asks({ json: string }, done),
-  /** What an accepted edit changed in a book the app edits itself, from one revision to the next, whoever made it: the JSON
-   * of a `LiveChange` (mac/Sources/BookCore). `order` counts the states of the book. It is a request, not an event: an
+  /** What an accepted edit changed in a book the app edits itself, from one revision to the next, whoever made it. `order` counts the states of the book. It is a request, not an event: an
    * event may be replaced by a newer one, and no change may be left out. `taken`: the page shows it, or something newer.
-   * If not, the page gets the whole book (`bookChanged`). `undo` and `redo` are what the menu offers now. */
-  applyChange: asks({ from: string, to: string, order: int, change: string, undo: string.optional(), redo: string.optional() },
+   * If not, the page gets the whole book (`bookChanged`). */
+  applyChange: asks({ from: string, to: string, order: int, change: bookChange },
     named('PageTookChange', z.object({ taken: boolean }))),
   /** Closes the open editor and saves what is in it. The answer comes when every edit of the page has been answered; it
    * fails if one was refused meanwhile, and the editor is then still open. */
@@ -187,7 +233,14 @@ export const pageAsks = {
   selectPage: asks({ spread: string, page }, done),
   /** Outlines the box of the Book check finding that is looked at, on its sheet (the cover is `.cover`); without one, nothing any more. */
   showFinding: asks({ spread: string.optional(), box: string.optional(), page: page.optional() }, done),
-  /** Of the page of a presentation: one of the zoom commands of the View menu (src/commands.ts), whose shortcuts reach the menu before the page. */
+  /** The app is about to take the picture of the sheet: the page waits until it shows this revision of it, hides what its editors draw over it, and answers once that is on the screen, with where the
+   * sheet is (in CSS pixels). It stays so until `endCapture`, the next `prepareCapture`, or for some seconds (`capture.ts` of mac/web/sheet). `capture` names this one.
+   * `pictures`: whether the template has all it draws there. */
+  prepareCapture: asks({ capture: string, spread: string, revision: string.optional() },
+    named('PagePreparedCapture', z.object({ x: number, y: number, width: number, height: number, pictures: z.enum(['drawn', 'drawing', 'failed']) }))),
+  /** The picture is taken, or is not any more. `valid`: the sheet was as `prepareCapture` left it all the time, so the picture is of that revision. */
+  endCapture: asks({ capture: string }, named('PageEndedCapture', z.object({ valid: boolean }))),
+  /** Of the page of a presentation: one of the zoom commands of the View menu, whose shortcuts reach the menu before the page. */
   presentationZoom: asks({ command: z.enum(['zoom-in', 'zoom-out', 'zoom-fit']) }, done),
 } satisfies Asks;
 
@@ -212,6 +265,8 @@ export const pageEvents = {
   places: sheetPlaces,
   /** The photo or text that the user is dragging out of its box, for a drag that leaves the page. */
   carrying: named('PageCarrying', z.object({ active: boolean, kind: z.enum(['photo', 'text']).optional(), source: string.optional(), spread: string.optional(), page: page.optional(), box: string.optional() })),
+  /** The sheet that is on the screen, drawn of this revision of the book and ready to be edited. */
+  shown: named('PageShown', z.object({ spread: string, revision: string })),
   /** What the sheets of a book that the app edits itself are called, by spread: the name its layout gives each, or the layout's label. All sheets of the
    * revision, but for those that the template failed to name. The app keeps for these what it had. */
   names: named('PageNames', z.object({ revision: string, names: z.record(string, string) })),
@@ -228,6 +283,8 @@ export const appEvents = {
   /** The whole book is another one than the changes before it say: a new picture, text or template came, or the page could not take a change. The page
    * reads it at `/__imageflow/project`. `order` counts the states of the book as in `applyChange`. */
   bookChanged: named('AppBookChanged', z.object({ id: string, order: int })),
+  /** What the template declares may be read now, or is another, or cannot be read any more: the page reads it at `/__imageflow/template`. `count` tells one time from the next. */
+  templateChanged: named('AppTemplateChanged', z.object({ count: int })),
 };
 
 /** Why a request got no reply. */

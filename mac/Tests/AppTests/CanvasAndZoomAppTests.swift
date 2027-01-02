@@ -460,7 +460,7 @@ final class ZoomAppTests: CanvasTestCase {
                 XCTAssertEqual(frame.midX, canvas.midX, accuracy: 1.5, what)
                 places.insert([frame.minY - canvas.minY, frame.height])
                 // Nothing of the page's own bars shows, which grow with the sheet.
-                let own = try await book.evaluate("[...document.querySelectorAll('.crop-toolbar, .inline-editor-bar, .edit-popover-compact > *')].filter(one => getComputedStyle(one).visibility !== 'hidden' && getComputedStyle(one).display !== 'none').map(one => one.className)", as: [String].self)
+                let own = try await book.evaluate("[...document.querySelectorAll('.edit-popover, .bar-keys > *')].filter(one => getComputedStyle(one).visibility !== 'hidden' && getComputedStyle(one).display !== 'none').map(one => one.className)", as: [String].self)
                 XCTAssertEqual(own, [], what)
             }
             bar.pressDone()

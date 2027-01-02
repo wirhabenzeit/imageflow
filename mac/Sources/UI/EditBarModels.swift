@@ -52,13 +52,22 @@ public struct EditBarState: Equatable, Sendable {
     public var buttons: [EditBarButton]
     /// Text: what is typed in the field so far, which the app keeps if the page ends before it saves it.
     public var draft: EditBarDraft?
+    /// Text: Escape was pressed over what is typed and not saved.
+    public var asksToDiscard: Bool
+    /// Text: why what is typed is not saved.
+    public var problem: EditBarProblem?
+    /// Text: the field takes another text now.
+    public var takesText: Bool
+    /// Text: where else a caption changes with it.
+    public var elsewhere: String?
     /// Element and popover: the bar's controls.
     public var bar: EditBarDescription?
 
     public init(kind: Kind = .none, version: Int = 0, label: String = "", zoom: Double = 1, minZoom: Double = 1, maxZoom: Double = 1,
          center: CGPoint? = nil, ppi: Int? = nil, resolutionStatus: ResolutionStatus = .ok, canReset: Bool = false, canTurn: Bool = false,
          canRemove: Bool = false, frame: EditBarRect? = nil, spread: String? = nil, page: PageSide? = nil, box: String? = nil,
-         attached: [String] = [], buttons: [EditBarButton] = [], draft: EditBarDraft? = nil, bar: EditBarDescription? = nil) {
+         attached: [String] = [], buttons: [EditBarButton] = [], draft: EditBarDraft? = nil,
+         asksToDiscard: Bool = false, problem: EditBarProblem? = nil, takesText: Bool = false, elsewhere: String? = nil, bar: EditBarDescription? = nil) {
         self.kind = kind
         self.version = version
         self.label = label
@@ -78,6 +87,10 @@ public struct EditBarState: Equatable, Sendable {
         self.attached = attached
         self.buttons = buttons
         self.draft = draft
+        self.asksToDiscard = asksToDiscard
+        self.problem = problem
+        self.takesText = takesText
+        self.elsewhere = elsewhere
         self.bar = bar
     }
 
@@ -89,7 +102,8 @@ public struct EditBarState: Equatable, Sendable {
                   resolutionStatus: report.resolutionStatus.flatMap(ResolutionStatus.init) ?? .ok,
                   canReset: report.canReset ?? false, canTurn: report.canTurn ?? false, canRemove: report.canRemove ?? false,
                   frame: report.frame, spread: report.spread, page: report.page.flatMap(PageSide.init), box: report.box,
-                  attached: report.attached ?? [], buttons: report.buttons ?? [], draft: report.draft, bar: report.bar.flatMap { EditBarDescription($0) })
+                  attached: report.attached ?? [], buttons: report.buttons ?? [], draft: report.draft,
+                  asksToDiscard: report.asksToDiscard ?? false, problem: report.problem, takesText: report.takesText ?? false, elsewhere: report.elsewhere, bar: report.bar.flatMap { EditBarDescription($0) })
         if let x = report.centerX, let y = report.centerY { center = CGPoint(x: x, y: y) }
         // Controls this build cannot read are no bar.
         if bar == nil, kind == .element || kind == .popover { kind = .none }

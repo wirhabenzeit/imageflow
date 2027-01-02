@@ -286,7 +286,7 @@ The download button of the website (`site/.vitepress/theme/Download.vue`) offers
 
 | What | Now |
 |---|---|
-| `mac/web` and `viewer/` | the modules of `src/` that they import stay where they are, until they are sorted (#809, #792). `src/main.tsx` and `index.html` have two of the pages of the native app: the render frame and the presentation. The policy of the viewer's frames is in `viewer/csp.ts` |
+| `mac/web` and `viewer/` | the modules of `src/` that they import stay where they are, as the app, the viewer or both draw with them. The pages of the app start in `mac/web` (`editor.html`, `presentation.html`, `render.html`), those of the viewer in `viewer`. The policy of the viewer's frames is in `viewer/csp.ts` |
 | `mac/checks/handover.mjs` | builds the bridge from the maintenance branch, with that branch's scripts (`mac/checks/bridge.mjs`, [below](#what-only-a-signed-build-proves)) |
 | `mac/release.mjs`, `sign.mjs`, `identity.mjs`, `credentials.mjs` and `mac/checks/*` | what they import of `scripts/` stays there, without what only the Electron app needed (#811). The entitlements are compared with a list in `mac/sign.mjs`, no longer with those of 1.1 |
 | The golden cases of the document core and of the pages | frozen: the specification of the native app, without the generators that wrote them ([The golden cases](native/document-core.md#the-golden-cases)) |

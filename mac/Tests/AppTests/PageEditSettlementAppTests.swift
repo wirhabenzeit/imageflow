@@ -112,7 +112,7 @@ final class PageEditSettlementAppTests: AppTestCase {
         let photo = try await onPage("one.project.spreads.find(({ id }) => id === 'coast').boxes.hero.photo", book), layout = try await onPage("one.project.spreads.find(({ id }) => id === 'coast').definition", book)
         func caption(_ id: String, _ text: String, before: String = "Northern lights over the fjord, Senja", _ more: String = "") async throws -> String {
             try await evaluate("""
-            window.__imageflowChannel.request('saveCaption', { operationId: '\(id)', photo: '\(photo)', caption: '\(text)', before: '\(before)', spread: 'coast', layout: '\(layout)', box: 'hero', ofPhoto: true\(more) })
+            window.__imageflowChannel.request('saveCaption', { operationId: '\(id)', photo: '\(photo)', caption: '\(text)', before: '\(before)', spread: 'coast', layout: '\(layout)', box: 'hero'\(more) })
               .then(({ outcome, code }) => outcome + ' ' + (code ?? ''))
             """, book)
         }

@@ -4,30 +4,13 @@ import { resolveValue } from './parameters';
 import type { Parameter, Parameters } from './parameters';
 import { shownBoxes } from './layouts';
 import { boxDeclaration } from './photo-sets';
-import { hasFacingPages, spanAllowedAt, spanRequiredAt } from './format';
-import type { PrintFormat } from './format';
-import type { LayoutBoxes, Layouts } from './layouts';
+import type { LayoutBoxes } from './layouts';
 
 /** An edit of the book's files, in place. */
 export type Edit = (files: ProjectFiles) => void;
 
 export type OpeningPageInput = { layout?: string; params?: Values };
 export type OpeningSpreadInput = { layout: string; params?: Values } | { pages: Partial<Record<PageSide, OpeningPageInput>> };
-
-// Editor insertion can compose two page designs into a sheet, so a facing template needs no dummy spread
-// layout just to create a book.
-export function editorLayoutsAt(layouts: Layouts, format: PrintFormat, position: { index: number; count: number }) {
-  const required = spanRequiredAt(position.index, position.count, format);
-  return Object.keys(layouts).filter((id) => {
-    const layout = layouts[id];
-    if (hasFacingPages(format) && required === 'spread' && layout.span === 'page') {
-      return !layout.sides || layout.sides.includes('left') || layout.sides.includes('right');
-    }
-    return spanAllowedAt(layout.span, position.index, position.count, format, layout.sides);
-  });
-}
-
-export const firstEditorLayouts = (layouts: Layouts, format: PrintFormat) => editorLayoutsAt(layouts, format, { index: 0, count: 2 });
 
 // The boxes a spread shows: its own layout's, or its pages' when it is shown as pages. Without the template (still
 // loading), every box the spread stores counts, on its pages and among replaced content too.

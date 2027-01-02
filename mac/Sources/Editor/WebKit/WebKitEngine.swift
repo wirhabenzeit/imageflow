@@ -51,14 +51,7 @@ final class WebKitEngine: EditorEngine {
     }
     func click(_ view: NSView, at point: CGPoint) { (view as? WebSheetView)?.click(at: point) }
     func evaluate(_ view: NSView, _ expression: String) async throws -> String? { try await page(view).evaluate(expression) }
-    func captureLiveSheet(_ view: NSView, rect: CGRect) async throws -> Data {
-        guard let sheet = view as? WebSheetView else { throw EditorError("The editor is closed.") }
-        guard abs(rect.minX) <= 1, abs(rect.minY) <= 1, abs(rect.width - view.bounds.width) <= 1, abs(rect.height - view.bounds.height) <= sheet.slack else {
-            throw EditorError("The live sheet does not fill the editor view.")
-        }
-        // As large as the embedded Chromium's.
-        return try await sheet.page.picture(width: Int(view.bounds.width * min(max(sheet.density, 2), 3)))
-    }
+    func page(in view: NSView) -> (any EditorPageView)? { view as? WebSheetView }
     /// Each frame has WebKit's own way to the app already.
     func exposeChannelToFrames(_ view: NSView) {}
 

@@ -1,15 +1,12 @@
 // The book the sheet editor shows: read from the app once, then followed through its changes. Those arrive two ways
 // (hostEdits.ts): as `applyChange`, which the host patches into the book the page has, and as whole books, when
 // a change brings what a patch cannot (a new picture, text or template). The template is read apart, at an address of
-// the page's own; it can arrive after the book, and after a book that brings another one.
+// the page's own; it can arrive after the book, and after a book that brings another one. What is not there yet is not asked for again: the app says when it is
+// (`bookChanged`, `templateChanged`).
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ProjectSummary } from '../../../src/book-summary';
 import type { TemplateInfo } from '../../../src/template-info';
 import type { SheetHost } from './host';
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-// How long the page keeps asking for the template of a book that will not give it. A book that arrives later asks again.
-const templatePatienceMs = 120_000;
 
 export type BookReading = {
   /** The book as saved; the cover its format completes it to is a fact of the template (facts.ts). */
@@ -30,27 +27,21 @@ export function useBook(host: SheetHost): BookReading {
   const savedRef = useRef(saved);
   savedRef.current = saved;
 
-  // The app answers once it has read the book's declarations; until then this keeps asking, within its patience.
-  // Only the newest book's asking goes on.
+  // The app answers once it has read the book's declarations, or says what is wrong with them. Only the newest question counts.
   const asking = useRef(0);
   const readTemplate = useEffectEvent(async () => {
     const turn = ++asking.current;
     const hasTemplate = !!template;
-    for (const end = Date.now() + templatePatienceMs; ;) {
-      try {
-        const { info } = await host.readTemplate();
-        if (turn !== asking.current) return;
-        setHeld((previous) => previous.why === undefined ? previous : { epoch: previous.epoch });
-        setTemplate((previous) => JSON.stringify(previous) === JSON.stringify(info) ? previous : info);
-        return;
-      } catch (failure) {
-        if (turn !== asking.current) return;
-        // Without a template from before there is no sheet to hold either.
-        const why = failure instanceof Error ? failure.message : String(failure);
-        if (hasTemplate) setHeld((previous) => previous.why === why ? previous : { why, epoch: previous.epoch + (previous.why === undefined ? 1 : 0) });
-        if (Date.now() > end) return;
-        await sleep(400);
-      }
+    try {
+      const { info } = await host.readTemplate();
+      if (turn !== asking.current) return;
+      setHeld((previous) => previous.why === undefined ? previous : { epoch: previous.epoch });
+      setTemplate((previous) => JSON.stringify(previous) === JSON.stringify(info) ? previous : info);
+    } catch (failure) {
+      if (turn !== asking.current) return;
+      // Without a template from before there is no sheet to hold either.
+      const why = failure instanceof Error ? failure.message : String(failure);
+      if (hasTemplate) setHeld((previous) => previous.why === why ? previous : { why, epoch: previous.epoch + (previous.why === undefined ? 1 : 0) });
     }
   });
 
@@ -75,21 +66,16 @@ export function useBook(host: SheetHost): BookReading {
         bookArrived(change.value);
       } else if ('error' in change) setError(change.error);
     });
-    void (async () => {
-      // The app's answer waits for its book to be made and fails while that is still going on, which is no state to
-      // tell the user of: the page keeps asking until there is a book, as `openSheet` waits for a sheet on its way.
-      while (alive) {
-        try {
-          const book = await host.readBook();
-          if (!alive) return;
-          host.edits.adopted(book);
-          setSaved(book);
-          return;
-        } catch { await sleep(1000); }
-      }
-    })();
+    const offTemplate = host.onTemplate(() => void readTemplate());
+    // The app's answer waits for its book to be made, and fails if that takes long, which is no state to tell the user of: it then comes with `bookChanged`, as
+    // one does that arrives before this answer.
+    host.readBook().then((book) => {
+      if (!alive || savedRef.current) return;
+      host.edits.adopted(book);
+      setSaved(book);
+    }, () => undefined);
     void readTemplate();
-    return () => { alive = false; offChanges(); offBooks(); };
+    return () => { alive = false; offChanges(); offBooks(); offTemplate(); };
   }, [host]);
   return { saved, template, held, error };
 }

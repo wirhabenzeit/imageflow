@@ -113,13 +113,14 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(session.book.id, "made-id")
     }
 
-    /// What a page gets for one step of a slider.
-    func testTheRecordOfAChange() throws {
+    /// One step of a slider, and a spread that moves.
+    func testWhatAChangeSays() throws {
         var session = try open()
         let edit = try session.apply(.list([.record([("op", .string("set_parameter")), ("scope", .string("box")), ("spread", .string("every")), ("owner", .string("hero")), ("key", .string("ratio")), ("value", .number(0.5))])]))
-        XCTAssertEqual(shown(.object(edit.change.record().object)), #"{"spreads":[{"index":6,"id":"every"}],"parameters":[{"sheet":"every","box":"hero","key":"ratio","value":0.5}],"files":["project.json"]}"#)
-        let full = edit.change.record(with: session.book)
-        XCTAssertEqual(full["spreads"]?.list?.first?.record?["state"]?.record, session.book.sheet("every")?.record)
+        XCTAssertEqual(edit.change.spreads.map { [String($0.index), $0.id.text] }, [["6", "every"]])
+        XCTAssertEqual(edit.change.parameters.map(\.address), [ParameterAddress(sheet: "every", owner: .box("hero"), key: "ratio")])
+        XCTAssertEqual(edit.change.parameters.first?.value, .number(0.5))
+        XCTAssertEqual([edit.change.project, edit.change.photos, edit.change.isDocumentWide, edit.change.cover], [true, false, false, false])
         let back = try XCTUnwrap(session.undo())
         XCTAssertEqual(back.parameters.first?.value, .number(1), "the value it had")
         let moved = try session.apply(.list([.record([("op", .string("move_spread")), ("spread", .string("every")), ("after", .string("pages"))])])).change

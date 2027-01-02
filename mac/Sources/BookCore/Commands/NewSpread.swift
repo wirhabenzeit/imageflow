@@ -13,13 +13,13 @@ extension LiveBook {
         return continued(spreads[at], place, at: target) ?? (layouts.first { $0.value.span == .spread } ?? layouts.first).map { Self.empty($0.key, $0.value, place, at: target) }
     }
 
-    /// `insertionAfter` of src/spread-commands.ts: behind the closing page there is no place, so a new spread goes before it.
+    /// Behind the closing page there is no place, so a new spread goes before it.
     func insertionIndex(behind at: Int) -> Int {
         let isClosing = context.template.format.hasSingleEnds && spreads.count > 1 && at == spreads.count - 1 && spreads[at].footprint.span == .page
         return isClosing ? at : at + 1
     }
 
-    /// The layouts that can start an empty book (`firstEditorLayouts`), in the template's order.
+    /// The layouts that can start an empty book, in the template's order.
     public var firstLayouts: [(id: String, label: String)] {
         let place = context.template.format.position(0, of: 2)
         return context.template.layouts.entries.filter { Self.fits($0.value, place) }.map { ($0.key, $0.value.label) }
@@ -50,7 +50,7 @@ extension LiveBook {
         return EditOperation(Record(["op": .string(OperationName.insertPagePair.rawValue), "pages": .record(record)]))
     }
 
-    /// `editorLayoutsAt`: where a whole spread has to stand, a page layout can too, beside a blank page.
+    /// Where a whole spread has to stand, a page layout can too, beside a blank page.
     static func fits(_ layout: Layout, _ place: Position) -> Bool {
         switch place {
         case .spread: return layout.span == .spread || layout.sides?.isEmpty != true

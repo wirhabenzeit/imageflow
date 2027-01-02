@@ -358,7 +358,10 @@ final class BookDocumentController: NSDocumentController {
         }, asking: { session in
             self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: folders[ObjectIdentifier(session)]!)
         })
-        if !quits { await goOn() }
+        if quits {
+            // What was typed and given up, which the next launch offers. Nothing of the app runs after this.
+            for document in open { await document.editing.drafts.flush() }
+        } else { await goOn() }
         return quits
     }
 }

@@ -10,7 +10,7 @@ final class DeclarationsPageTests: XCTestCase {
     override func setUpWithError() throws {
         work = FileManager.default.temporaryDirectory.appendingPathComponent("declarations-page-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: app.appendingPathComponent("assets/folder.js"), withIntermediateDirectories: true)
-        for (name, text) in ["index.html": "<!doctype html>", "assets/render-1.js": "//", "assets/.hidden": "", "../secret": "not for a page"] {
+        for (name, text) in ["render.html": "<!doctype html>", "assets/render-1.js": "//", "assets/.hidden": "", "../secret": "not for a page"] {
             try Data(text.utf8).write(to: app.appendingPathComponent(name))
         }
     }
@@ -28,7 +28,7 @@ final class DeclarationsPageTests: XCTestCase {
         let page = try XCTUnwrap(DeclarationsPage(bundle, name: "abc", app: app, templateID: "field-\"book"))
         XCTAssertEqual(page.url, "https://render/render/abc?view=declarations")
         let document = try XCTUnwrap(page.answer(page.url))
-        XCTAssertEqual(document.body, .file(app.appendingPathComponent("index.html")))
+        XCTAssertEqual(document.body, .file(app.appendingPathComponent("render.html")))
         let policy = try XCTUnwrap(document.headers["content-security-policy"])
         for rule in ["default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"] { XCTAssertTrue(policy.contains(rule + ";"), policy) }
         XCTAssertEqual(document.headers["x-content-type-options"], "nosniff")
@@ -46,9 +46,9 @@ final class DeclarationsPageTests: XCTestCase {
 
     func testEverythingElseIsRefused() throws {
         let page = try XCTUnwrap(DeclarationsPage(bundle, name: "abc", app: app, templateID: "t"))
-        for other in ["https://example.com/", "http://render/render/abc", "https://render:8443/render/abc", "https://me@render/render/abc", "https://render/", "https://render/index.html", "https://render/render/abc/",
+        for other in ["https://example.com/", "http://render/render/abc", "https://render:8443/render/abc", "https://me@render/render/abc", "https://render/", "https://render/render.html", "https://render/render/abc/",
                       "https://render/assets/", "https://render/assets/missing.js", "https://render/assets/folder.js", "https://render/assets/.hidden", "https://render/assets/../../secret",
-                      "https://render/assets/%2e%2e%2f%2e%2e%2fsecret", "https://render/assets/..%2findex.html", "https://render/assets/render-1.js%0a", "https://render/render/abc/template/..%2F..%2Fsecret",
+                      "https://render/assets/%2e%2e%2f%2e%2e%2fsecret", "https://render/assets/..%2frender.html", "https://render/assets/render-1.js%0a", "https://render/render/abc/template/..%2F..%2Fsecret",
                       "https://render/render/abc/template/missing.js", "https://render/render/abc/template/%", "https://render/render/another/template/template.js", "https://render/render/abc/photo/1", ""] {
             XCTAssertNil(page.answer(other), other)
         }

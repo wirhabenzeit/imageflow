@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { isRenderOrigin, renderOrigin, renderTarget } from './origins';
+import { frameSandbox, isRenderOrigin, renderOrigin, renderTarget } from './origins';
 import type { RenderStatus } from './render-status';
 import type { PresentationGeometry, PresentationView } from './presentation-model';
 
@@ -107,7 +107,7 @@ export function PresentationFrame({ project, view, query = '', title, presentati
   return ids.map((id) => {
     const frame = frames[id];
     const previous = id === retiring && id !== shown && id !== target;
-    return <iframe key={id} title={title} tabIndex={-1}
+    return <iframe key={id} title={title} tabIndex={-1} sandbox={frameSandbox}
       className={'book-frame book-frame-' + view + (id === shown ? '' : ' book-frame-pending') + (previous ? ' book-frame-retiring' : '')}
       data-current={id === target || undefined} data-revision={new URL(id).pathname.split('/').at(-1)}
       data-ready={frame?.status?.state === 'ready' && frame.published && !previous ? '' : undefined}

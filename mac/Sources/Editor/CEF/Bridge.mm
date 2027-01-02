@@ -273,9 +273,22 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 @property(nonatomic, copy) void (^scriptCompletion)(NSString *, NSString *);
 @property(nonatomic, copy) void (^captureCompletion)(NSData *, NSString *);
 @property(nonatomic, copy) void (^doneCompletion)(NSString *);
+/// How many seconds the browser has for the answer. One that comes later is nobody's.
+@property(nonatomic) NSTimeInterval patience;
+- (void)failWithError:(NSString *)error;
 @end
 
 @implementation IFCefDevToolsPending
+- (instancetype)init {
+  self = [super init];
+  if (self) _patience = 60;
+  return self;
+}
+- (void)failWithError:(NSString *)error {
+  if (self.scriptCompletion) self.scriptCompletion(nil, error);
+  if (self.captureCompletion) self.captureCompletion(nil, error);
+  if (self.doneCompletion) self.doneCompletion(error);
+}
 @end
 
 @interface IFCefDevToolsState : NSObject {
@@ -293,6 +306,7 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 - (void)postText:(NSString *)text context:(int)context completion:(void (^)(NSString *))completion;
 - (void)handleResult:(int)messageID success:(BOOL)success data:(NSData *)data;
 - (void)handlePageCall:(NSData *)params;
+- (void)failPendingWithError:(NSString *)error;
 - (void)invalidateWithError:(NSString *)error;
 @end
 
@@ -934,14 +948,18 @@ void CEF_CALLBACK IFDevToolsObserverOnAgentAttached(
   }
 }
 
+// The browser answers nothing of what it was asked until now. It attaches again with the next request.
 void CEF_CALLBACK IFDevToolsObserverOnAgentDetached(
     cef_dev_tools_message_observer_t *self,
     cef_browser_t *browser) {
-  (void)self;
+  auto *observer = reinterpret_cast<IFDevToolsObserver *>(self);
   // We own |browser| for the scope of the callback.
   if (browser) {
     browser->base.release(&browser->base);
   }
+  if (!observer || !observer->owner) return;
+  IFCefDevToolsState *state = (__bridge IFCefDevToolsState *)observer->owner;
+  [state failPendingWithError:@"The embedded browser lost the page."];
 }
 
 }  // namespace
@@ -1126,6 +1144,7 @@ static std::atomic<int> gDevToolsNextMessageID{0};
     [_pending removeObjectForKey:@(messageID)];
     return @"Could not send the DevTools method.";
   }
+  [self limit:pending];
   if (assigned != messageID) {
     // CEF replaced our suggestion (it was not increasing and unique); track
     // the result under the ID actually assigned to the call.
@@ -1133,6 +1152,22 @@ static std::atomic<int> gDevToolsNextMessageID{0};
     [_pending removeObjectForKey:@(messageID)];
   }
   return nil;
+}
+
+/// A page that hangs, or a graphics process that is gone, answers nothing, and no callback says so.
+- (void)limit:(IFCefDevToolsPending *)pending {
+  __weak IFCefDevToolsState *weakSelf = self;
+  __weak IFCefDevToolsPending *weakPending = pending;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(pending.patience * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf giveUp:weakPending];
+  });
+}
+- (void)giveUp:(IFCefDevToolsPending *)pending {
+  // It is known only as long as it waits.
+  NSNumber *key = pending ? [_pending allKeysForObject:pending].firstObject : nil;
+  if (!key) return;
+  [_pending removeObjectForKey:key];
+  [pending failWithError:@"The embedded browser did not answer in time."];
 }
 
 - (void)evaluateJavaScript:(NSString *)expression
@@ -1225,7 +1260,9 @@ static std::atomic<int> gDevToolsNextMessageID{0};
   if (!sent && _pending[@(messageID)]) {
     [_pending removeObjectForKey:@(messageID)];
     completion(@"The message could not be sent.");
+    return;
   }
+  [self limit:pending];
 }
 
 - (void)captureX:(double)x
@@ -1244,6 +1281,7 @@ static std::atomic<int> gDevToolsNextMessageID{0};
   }
   IFCefDevToolsPending *pending = [[IFCefDevToolsPending alloc] init];
   pending.captureCompletion = completion;
+  pending.patience = 10;
   NSMutableDictionary *params = [@{
     @"format": @"png",
     @"optimizeForSpeed": @YES,
@@ -1346,6 +1384,17 @@ static std::atomic<int> gDevToolsNextMessageID{0};
   }
 }
 
+- (void)failPendingWithError:(NSString *)error {
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self failPendingWithError:error]; });
+    return;
+  }
+  // Whoever hears of it may ask for something else at once.
+  NSArray<IFCefDevToolsPending *> *pending = _pending.allValues;
+  [_pending removeAllObjects];
+  for (IFCefDevToolsPending *item in pending) [item failWithError:error];
+}
+
 - (void)invalidateWithError:(NSString *)error {
   if (![NSThread isMainThread]) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1358,20 +1407,7 @@ static std::atomic<int> gDevToolsNextMessageID{0};
   }
   _invalidated = YES;
   IFDevToolsReleaseResources(&_observer, &_registration);
-  NSDictionary<NSNumber *, IFCefDevToolsPending *> *pending = [_pending copy];
-  [_pending removeAllObjects];
-  NSString *message = error ?: @"The embedded browser closed.";
-  for (IFCefDevToolsPending *item in pending.allValues) {
-    if (item.scriptCompletion) {
-      item.scriptCompletion(nil, message);
-    }
-    if (item.captureCompletion) {
-      item.captureCompletion(nil, message);
-    }
-    if (item.doneCompletion) {
-      item.doneCompletion(message);
-    }
-  }
+  [self failPendingWithError:error ?: @"The embedded browser closed."];
 }
 
 @end
@@ -1734,6 +1770,8 @@ void IFCEFEvaluateJavaScript(NSView *view, const char *expression,
   }
   [box.devTools evaluateJavaScript:script completion:completion];
 }
+
+void IFCEFPageEnded(NSView *view) { [IFBoxForView(view).devTools failPendingWithError:@"The page's renderer ended."]; }
 
 void IFCEFInstallPageFunction(NSView *view) {
   IFCefBrowserBox *box = IFBoxForView(view);

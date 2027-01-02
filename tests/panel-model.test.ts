@@ -12,7 +12,7 @@ import { editorOwnedDocument } from '../src/editor-session';
 import { resolveEditPath } from '../src/editing';
 import type { EditTarget } from '../src/editing';
 import { formatSchema, mm } from '../src/format';
-import { CompactRow, Field, ModelFields } from '../src/Fields';
+import { Field, ModelFields } from '../src/Fields';
 import { editBlocks, editorSpreadSettings, fieldIsOn, fieldPath, fieldsOf, inspectorModel, withDrafts, writeField } from '../src/inspector-model';
 import type { FieldNode, InspectorNode, InspectorSelection } from '../src/inspector-model';
 import { stableTemplate } from '../src/panel-model';

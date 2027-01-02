@@ -3,7 +3,7 @@
 import ImageFlowBookCore
 
 public enum PageProtocol {
-    public static let version = 2
+    public static let version = 3
     /// The most UTF-16 code units one message may have.
     public static let maxMessage = 2097152
     /// The most requests one side may have in flight.
@@ -252,6 +252,170 @@ public struct ReportedDeclarations: Codable, Equatable, Sendable {
     }
 }
 
+public struct PageChangedSpread: Codable, Equatable, Sendable {
+    public let index: Int
+    public let id: String
+    public let state: Value
+    public init(index: Int, id: String, state: Value) {
+        self.index = index
+        self.id = id
+        self.state = state
+    }
+}
+
+public struct PageMovedSpread: Codable, Equatable, Sendable {
+    public let id: String
+    public let from: Int
+    public let to: Int
+    public init(id: String, from: Int, to: Int) {
+        self.id = id
+        self.from = from
+        self.to = to
+    }
+}
+
+public struct PageReplacedSpreads: Codable, Equatable, Sendable {
+    public let start: Int
+    public let count: Int
+    public let ids: [String]
+    public init(start: Int, count: Int, ids: [String]) {
+        self.start = start
+        self.count = count
+        self.ids = ids
+    }
+}
+
+public struct PageChangedParameter: Codable, Equatable, Sendable {
+    public let key: String
+    public var value: Value? = nil
+    public init(key: String, value: Value? = nil) {
+        self.key = key
+        self.value = value
+    }
+}
+
+public struct PageChangedCover: Codable, Equatable, Sendable {
+    public var state: Value? = nil
+    public init(state: Value? = nil) {
+        self.state = state
+    }
+}
+
+public struct PageChangedField: Codable, Equatable, Sendable {
+    public let key: String
+    public var value: Value? = nil
+    public init(key: String, value: Value? = nil) {
+        self.key = key
+        self.value = value
+    }
+}
+
+public struct PageBookChange: Codable, Equatable, Sendable {
+    public var spreads: [PageChangedSpread]? = nil
+    public var moved: PageMovedSpread? = nil
+    public var replaced: PageReplacedSpreads? = nil
+    public var parameters: [PageChangedParameter]? = nil
+    public var cover: PageChangedCover? = nil
+    public var fields: [PageChangedField]? = nil
+    public var sources: Bool? = nil
+    public init(spreads: [PageChangedSpread]? = nil, moved: PageMovedSpread? = nil, replaced: PageReplacedSpreads? = nil, parameters: [PageChangedParameter]? = nil, cover: PageChangedCover? = nil, fields: [PageChangedField]? = nil, sources: Bool? = nil) {
+        self.spreads = spreads
+        self.moved = moved
+        self.replaced = replaced
+        self.parameters = parameters
+        self.cover = cover
+        self.fields = fields
+        self.sources = sources
+    }
+}
+
+public enum EditBarAction: Codable, Equatable, Sendable {
+    case zoom(value: Double, final: Bool)
+    case zoomStep(factor: Double, x: Double, y: Double)
+    case reset
+    case turn(by: String)
+    case place(centerX: Double? = nil, centerY: Double? = nil, zoom: Double? = nil)
+    case remove
+    case format(mark: String)
+    case item(item: String, revision: Int, value: Value? = nil)
+    case replace(text: String)
+    case keep
+    case done
+    case cancel
+    case discard
+    /// What the message calls it.
+    public var name: String {
+        switch self {
+        case .zoom: "zoom"
+        case .zoomStep: "zoomStep"
+        case .reset: "reset"
+        case .turn: "turn"
+        case .place: "place"
+        case .remove: "remove"
+        case .format: "format"
+        case .item: "item"
+        case .replace: "replace"
+        case .keep: "keep"
+        case .done: "done"
+        case .cancel: "cancel"
+        case .discard: "discard"
+        }
+    }
+    enum CodingKeys: String, CodingKey { case name, value, final, factor, x, y, by, centerX, centerY, zoom, mark, item, revision, text }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self), name = try values.decode(String.self, forKey: .name)
+        switch name {
+        case "zoom": self = .zoom(value: try values.decode(Double.self, forKey: .value), final: try values.decode(Bool.self, forKey: .final))
+        case "zoomStep": self = .zoomStep(factor: try values.decode(Double.self, forKey: .factor), x: try values.decode(Double.self, forKey: .x), y: try values.decode(Double.self, forKey: .y))
+        case "reset": self = .reset
+        case "turn": self = .turn(by: try values.decode(String.self, forKey: .by))
+        case "place": self = .place(centerX: try values.decodeIfPresent(Double.self, forKey: .centerX), centerY: try values.decodeIfPresent(Double.self, forKey: .centerY), zoom: try values.decodeIfPresent(Double.self, forKey: .zoom))
+        case "remove": self = .remove
+        case "format": self = .format(mark: try values.decode(String.self, forKey: .mark))
+        case "item": self = .item(item: try values.decode(String.self, forKey: .item), revision: try values.decode(Int.self, forKey: .revision), value: try values.decodeIfPresent(Value.self, forKey: .value))
+        case "replace": self = .replace(text: try values.decode(String.self, forKey: .text))
+        case "keep": self = .keep
+        case "done": self = .done
+        case "cancel": self = .cancel
+        case "discard": self = .discard
+        default: throw DecodingError.dataCorruptedError(forKey: .name, in: values, debugDescription: "There is no EditBarAction \(name).")
+        }
+    }
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(name, forKey: .name)
+        switch self {
+        case .zoom(let value, let final):
+            try values.encode(value, forKey: .value)
+            try values.encode(final, forKey: .final)
+        case .zoomStep(let factor, let x, let y):
+            try values.encode(factor, forKey: .factor)
+            try values.encode(x, forKey: .x)
+            try values.encode(y, forKey: .y)
+        case .reset: break
+        case .turn(let by):
+            try values.encode(by, forKey: .by)
+        case .place(let centerX, let centerY, let zoom):
+            try values.encodeIfPresent(centerX, forKey: .centerX)
+            try values.encodeIfPresent(centerY, forKey: .centerY)
+            try values.encodeIfPresent(zoom, forKey: .zoom)
+        case .remove: break
+        case .format(let mark):
+            try values.encode(mark, forKey: .mark)
+        case .item(let item, let revision, let value):
+            try values.encode(item, forKey: .item)
+            try values.encode(revision, forKey: .revision)
+            try values.encodeIfPresent(value, forKey: .value)
+        case .replace(let text):
+            try values.encode(text, forKey: .text)
+        case .keep: break
+        case .done: break
+        case .cancel: break
+        case .discard: break
+        }
+    }
+}
+
 public struct CanvasGuideShape: Codable, Equatable, Sendable {
     public let kind: String
     public let x: Double
@@ -308,6 +472,15 @@ public struct EditBarDraft: Codable, Equatable, Sendable {
     }
 }
 
+public struct EditBarProblem: Codable, Equatable, Sendable {
+    public let kind: String
+    public var detail: String? = nil
+    public init(kind: String, detail: String? = nil) {
+        self.kind = kind
+        self.detail = detail
+    }
+}
+
 public struct EditBarReport: Codable, Equatable, Sendable {
     public let kind: String
     public let version: Int
@@ -329,8 +502,12 @@ public struct EditBarReport: Codable, Equatable, Sendable {
     public var attached: [String]? = nil
     public var buttons: [EditBarButton]? = nil
     public var draft: EditBarDraft? = nil
+    public var asksToDiscard: Bool? = nil
+    public var problem: EditBarProblem? = nil
+    public var takesText: Bool? = nil
+    public var elsewhere: String? = nil
     public var bar: Record? = nil
-    public init(kind: String, version: Int, label: String? = nil, zoom: Double? = nil, minZoom: Double? = nil, maxZoom: Double? = nil, centerX: Double? = nil, centerY: Double? = nil, ppi: Int? = nil, resolutionStatus: String? = nil, canReset: Bool? = nil, canTurn: Bool? = nil, canRemove: Bool? = nil, frame: EditBarRect? = nil, spread: String? = nil, page: String? = nil, box: String? = nil, attached: [String]? = nil, buttons: [EditBarButton]? = nil, draft: EditBarDraft? = nil, bar: Record? = nil) {
+    public init(kind: String, version: Int, label: String? = nil, zoom: Double? = nil, minZoom: Double? = nil, maxZoom: Double? = nil, centerX: Double? = nil, centerY: Double? = nil, ppi: Int? = nil, resolutionStatus: String? = nil, canReset: Bool? = nil, canTurn: Bool? = nil, canRemove: Bool? = nil, frame: EditBarRect? = nil, spread: String? = nil, page: String? = nil, box: String? = nil, attached: [String]? = nil, buttons: [EditBarButton]? = nil, draft: EditBarDraft? = nil, asksToDiscard: Bool? = nil, problem: EditBarProblem? = nil, takesText: Bool? = nil, elsewhere: String? = nil, bar: Record? = nil) {
         self.kind = kind
         self.version = version
         self.label = label
@@ -351,6 +528,10 @@ public struct EditBarReport: Codable, Equatable, Sendable {
         self.attached = attached
         self.buttons = buttons
         self.draft = draft
+        self.asksToDiscard = asksToDiscard
+        self.problem = problem
+        self.takesText = takesText
+        self.elsewhere = elsewhere
         self.bar = bar
     }
 }
@@ -359,21 +540,6 @@ public struct PagePong: Codable, Equatable, Sendable {
     public let text: String
     public init(text: String) {
         self.text = text
-    }
-}
-
-public struct PageMenuItem: Codable, Equatable, Sendable {
-    public var id: String? = nil
-    public var label: String? = nil
-    public var enabled: Bool? = nil
-    public var checked: Bool? = nil
-    public var submenu: [PageMenuItem]? = nil
-    public init(id: String? = nil, label: String? = nil, enabled: Bool? = nil, checked: Bool? = nil, submenu: [PageMenuItem]? = nil) {
-        self.id = id
-        self.label = label
-        self.enabled = enabled
-        self.checked = checked
-        self.submenu = submenu
     }
 }
 
@@ -458,6 +624,15 @@ public struct PageEditBasis: Codable, Equatable, Sendable {
     }
 }
 
+public struct EditedDraft: Codable, Equatable, Sendable {
+    public let field: String
+    public let session: String
+    public init(field: String, session: String) {
+        self.field = field
+        self.session = session
+    }
+}
+
 public struct PageEditAnswer: Codable, Equatable, Sendable {
     public let outcome: String
     public var label: String? = nil
@@ -471,10 +646,14 @@ public struct PageEditAnswer: Codable, Equatable, Sendable {
     }
 }
 
-public struct PageMenuChoice: Codable, Equatable, Sendable {
-    public var id: String? = nil
-    public init(id: String? = nil) {
+public struct PageMenuBox: Codable, Equatable, Sendable {
+    public let id: String
+    public let kind: String
+    public let canCrop: Bool
+    public init(id: String, kind: String, canCrop: Bool) {
         self.id = id
+        self.kind = kind
+        self.canCrop = canCrop
     }
 }
 
@@ -505,13 +684,6 @@ public struct PageOpenedEditor: Codable, Equatable, Sendable {
     }
 }
 
-public struct PageDrafts: Codable, Equatable, Sendable {
-    public let json: String?
-    public init(json: String?) {
-        self.json = json
-    }
-}
-
 public struct PageTookChange: Codable, Equatable, Sendable {
     public let taken: Bool
     public init(taken: Bool) {
@@ -534,6 +706,28 @@ public struct PageOpenedSheet: Codable, Equatable, Sendable {
     public init(spread: String? = nil, revision: String? = nil) {
         self.spread = spread
         self.revision = revision
+    }
+}
+
+public struct PagePreparedCapture: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public let pictures: String
+    public init(x: Double, y: Double, width: Double, height: Double, pictures: String) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.pictures = pictures
+    }
+}
+
+public struct PageEndedCapture: Codable, Equatable, Sendable {
+    public let valid: Bool
+    public init(valid: Bool) {
+        self.valid = valid
     }
 }
 
@@ -616,6 +810,15 @@ public struct PageCarrying: Codable, Equatable, Sendable {
     }
 }
 
+public struct PageShown: Codable, Equatable, Sendable {
+    public let spread: String
+    public let revision: String
+    public init(spread: String, revision: String) {
+        self.spread = spread
+        self.revision = revision
+    }
+}
+
 public struct PageNames: Codable, Equatable, Sendable {
     public let revision: String
     public let names: [String: String]
@@ -650,6 +853,13 @@ public struct AppBookChanged: Codable, Equatable, Sendable {
     }
 }
 
+public struct AppTemplateChanged: Codable, Equatable, Sendable {
+    public let count: Int
+    public init(count: Int) {
+        self.count = count
+    }
+}
+
 public struct AppAsksPing: AppAsk {
     public typealias Reply = PagePong
     public static let operation = "ping"
@@ -668,16 +878,18 @@ public struct AppAsksRequestEdit: AppAsk {
     public static let operation = "requestEdit"
     public let operationId: String
     public let basedOn: String
-    public let operations: [Record]
+    public let operations: [EditOperation]
     public var label: String? = nil
     public var expects: PageEditBasis? = nil
+    public var draft: EditedDraft? = nil
     public var answerOnly: Bool? = nil
-    public init(operationId: String, basedOn: String, operations: [Record], label: String? = nil, expects: PageEditBasis? = nil, answerOnly: Bool? = nil) {
+    public init(operationId: String, basedOn: String, operations: [EditOperation], label: String? = nil, expects: PageEditBasis? = nil, draft: EditedDraft? = nil, answerOnly: Bool? = nil) {
         self.operationId = operationId
         self.basedOn = basedOn
         self.operations = operations
         self.label = label
         self.expects = expects
+        self.draft = draft
         self.answerOnly = answerOnly
     }
 }
@@ -694,9 +906,9 @@ public struct AppAsksSaveCaption: AppAsk {
     public let layout: String
     public let box: String
     public var label: String? = nil
-    public var ofPhoto: Bool? = nil
+    public var draft: EditedDraft? = nil
     public var answerOnly: Bool? = nil
-    public init(operationId: String, photo: String, caption: String, before: String, spread: String, page: String? = nil, layout: String, box: String, label: String? = nil, ofPhoto: Bool? = nil, answerOnly: Bool? = nil) {
+    public init(operationId: String, photo: String, caption: String, before: String, spread: String, page: String? = nil, layout: String, box: String, label: String? = nil, draft: EditedDraft? = nil, answerOnly: Bool? = nil) {
         self.operationId = operationId
         self.photo = photo
         self.caption = caption
@@ -706,19 +918,36 @@ public struct AppAsksSaveCaption: AppAsk {
         self.layout = layout
         self.box = box
         self.label = label
-        self.ofPhoto = ofPhoto
+        self.draft = draft
         self.answerOnly = answerOnly
     }
 }
 
-public struct AppAsksShowMenu: AppAsk {
-    public typealias Reply = PageMenuChoice
-    public static let operation = "showMenu"
-    public let items: [PageMenuItem]
-    public var sheet: Bool? = nil
-    public init(items: [PageMenuItem], sheet: Bool? = nil) {
-        self.items = items
-        self.sheet = sheet
+public struct AppAsksContextMenu: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "contextMenu"
+    public let spread: String
+    public var page: String? = nil
+    public let isEditing: Bool
+    public var box: PageMenuBox? = nil
+    public init(spread: String, page: String? = nil, isEditing: Bool, box: PageMenuBox? = nil) {
+        self.spread = spread
+        self.page = page
+        self.isEditing = isEditing
+        self.box = box
+    }
+}
+
+public struct AppAsksEditCaption: AppAsk {
+    public typealias Reply = PageActionResult
+    public static let operation = "editCaption"
+    public let spread: String
+    public var page: String? = nil
+    public let box: String
+    public init(spread: String, page: String? = nil, box: String) {
+        self.spread = spread
+        self.page = page
+        self.box = box
     }
 }
 
@@ -735,45 +964,14 @@ public struct AppAsksCanvasInfo: AppAsk {
     }
 }
 
-public struct AppAsksSpreadCommand: AppAsk {
+public struct AppAsksCanvasKey: AppAsk {
     public typealias Reply = PageActionResult
-    public static let operation = "spreadCommand"
-    public let command: String
-    public let spread: String
-    public init(command: String, spread: String) {
-        self.command = command
-        self.spread = spread
-    }
-}
-
-public struct AppAsksChooseLayout: AppAsk {
-    public typealias Reply = PageActionResult
-    public static let operation = "chooseLayout"
-    public let spread: String
-    public var page: String? = nil
-    public let layout: String
-    public init(spread: String, page: String? = nil, layout: String) {
-        self.spread = spread
-        self.page = page
-        self.layout = layout
-    }
-}
-
-public struct AppAsksStartPresentation: AppAsk {
-    public typealias Reply = PageActionResult
-    public static let operation = "startPresentation"
-    public let spread: String
-    public init(spread: String) {
-        self.spread = spread
-    }
-}
-
-public struct AppAsksArrowKey: AppAsk {
-    public typealias Reply = PageActionResult
-    public static let operation = "arrowKey"
+    public static let operation = "canvasKey"
     public let key: String
-    public init(key: String) {
+    public let spread: String
+    public init(key: String, spread: String) {
         self.key = key
+        self.spread = spread
     }
 }
 
@@ -832,11 +1030,9 @@ public struct PageAsksPing: PageAsk {
 public struct PageAsksEditBarAction: PageAsk {
     public typealias Reply = PageActionResult
     public static let operation = "editBarAction"
-    public let name: String
-    public var payload: [String: Value]? = nil
-    public init(name: String, payload: [String: Value]? = nil) {
-        self.name = name
-        self.payload = payload
+    public let action: EditBarAction
+    public init(action: EditBarAction) {
+        self.action = action
     }
 }
 
@@ -866,38 +1062,18 @@ public struct PageAsksOpenEditor: PageAsk {
     }
 }
 
-public struct PageAsksReadDrafts: PageAsk {
-    public typealias Reply = PageDrafts
-    public static let operation = "readDrafts"
-    public init() {
-    }
-}
-
-public struct PageAsksAddDrafts: PageAsk {
-    public typealias Reply = PageActionResult
-    public static let operation = "addDrafts"
-    public let json: String
-    public init(json: String) {
-        self.json = json
-    }
-}
-
 public struct PageAsksApplyChange: PageAsk {
     public typealias Reply = PageTookChange
     public static let operation = "applyChange"
     public let from: String
     public let to: String
     public let order: Int
-    public let change: String
-    public var undo: String? = nil
-    public var redo: String? = nil
-    public init(from: String, to: String, order: Int, change: String, undo: String? = nil, redo: String? = nil) {
+    public let change: PageBookChange
+    public init(from: String, to: String, order: Int, change: PageBookChange) {
         self.from = from
         self.to = to
         self.order = order
         self.change = change
-        self.undo = undo
-        self.redo = redo
     }
 }
 
@@ -947,6 +1123,28 @@ public struct PageAsksShowFinding: PageAsk {
         self.spread = spread
         self.box = box
         self.page = page
+    }
+}
+
+public struct PageAsksPrepareCapture: PageAsk {
+    public typealias Reply = PagePreparedCapture
+    public static let operation = "prepareCapture"
+    public let capture: String
+    public let spread: String
+    public var revision: String? = nil
+    public init(capture: String, spread: String, revision: String? = nil) {
+        self.capture = capture
+        self.spread = spread
+        self.revision = revision
+    }
+}
+
+public struct PageAsksEndCapture: PageAsk {
+    public typealias Reply = PageEndedCapture
+    public static let operation = "endCapture"
+    public let capture: String
+    public init(capture: String) {
+        self.capture = capture
     }
 }
 
@@ -1064,6 +1262,11 @@ public enum PageEventCarrying: PageEvent {
     public static let operation = "carrying"
 }
 
+public enum PageEventShown: PageEvent {
+    public typealias State = PageShown
+    public static let operation = "shown"
+}
+
 public enum PageEventNames: PageEvent {
     public typealias State = PageNames
     public static let operation = "names"
@@ -1087,4 +1290,9 @@ public enum AppEventNote: AppEvent {
 public enum AppEventBookChanged: AppEvent {
     public typealias State = AppBookChanged
     public static let operation = "bookChanged"
+}
+
+public enum AppEventTemplateChanged: AppEvent {
+    public typealias State = AppTemplateChanged
+    public static let operation = "templateChanged"
 }

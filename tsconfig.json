@@ -11,7 +11,7 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "tests", "vite.config.ts"],
+  "include": ["src", "tests"],
   // Template-side type checks with the starter's own settings: `tsc -p tests/types`. Compatibility books carry their own
   // template copies, compiled by the Swift tests, not as app source; the field-notes fixture book is a
   // template too, loaded by the tests that copy it.

@@ -9,7 +9,7 @@
 import type { AppAsks, AppEvents, PageAsks, PageErrorCode, PageEvents } from './page-protocol';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const pageProtocolVersion = 2;
+export const pageProtocolVersion = 3;
 /** The most UTF-16 code units one message may have. Nothing longer is sent: its sender gets `too-large` at once. */
 export const maxPageMessage = 2 * 1024 * 1024;
 /** The most requests one side may have in flight. The next one fails with `busy` at once, unless it is something a person

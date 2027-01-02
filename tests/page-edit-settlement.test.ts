@@ -63,8 +63,8 @@ function page({ retryMs = 60_000 } = {}) {
   const lifecycle = createSheetLifecycle(() => ({ facts: { summary: summary('r1') }, editors: { flush: () => flush.splice(0) } }) as unknown as LifecycleView, queue);
   return { queue, finish: lifecycle.finishEditing, steps, notices, asked, pending, late, refusals, connect, flush, adopt: (id: string) => edits.adopted(summary(id)), go: (next: typeof way) => { way = next; } };
 }
-const crop = (label: string): SheetEdit => ({ label, operations: [{ op: 'set_crop', spread: 'one', box: 'hero' }], expects: { sheet: 'one', layout: 'photo' } });
-const typed = (label: string): SheetEdit => ({ label, operations: [{ op: 'set_parameter', key: 'heading', value: label }], expects: { sheet: 'one', layout: 'photo', values: [{ parameter: 'heading' }] } });
+const crop = (label: string): SheetEdit => ({ label, operations: [{ op: 'set_crop', spread: 'one', box: 'hero', centerX: 0.5, centerY: 0.5, zoom: 2 }], expects: { sheet: 'one', layout: 'photo' } });
+const typed = (label: string): SheetEdit => ({ label, operations: [{ op: 'set_parameter', scope: 'spread', spread: 'one', key: 'heading', value: label }], expects: { sheet: 'one', layout: 'photo', values: [{ parameter: 'heading' }] } });
 const caption = (text: string): SheetEdit => ({ label: 'Caption updated', caption: { photo: 'dunes', caption: text, before: '', spread: 'one', layout: 'photo', box: 'hero' } });
 const unconfirmed = /could not confirm whether the book has the change “Crop”/;
 
@@ -117,14 +117,12 @@ test('where only the first reply is lost, the user hears of nothing', async () =
   assert.deepEqual([steps, notices], [['Crop'], ['notice Crop']]);
 });
 
-test('a caption is asked again under its id, and is the one its field shows meanwhile', async () => {
+test('a caption is asked again under its id', async () => {
   const { queue, finish, go, steps, asked } = page();
   go(() => 'unanswered');
   await queue.run(caption('A peak'));
-  assert.equal(queue.captionUnderWay('dunes'), 'A peak');
   go(() => 'answered');
   await finish();
-  assert.equal(queue.captionUnderWay('dunes'), undefined);
   assert.deepEqual([steps, new Set(asked.map(({ kind, params }) => kind + params.operationId)).size], [['Caption updated'], 1]);
 });
 
@@ -239,7 +237,7 @@ test('the user can go on without an answer', async () => {
   await queue.run(caption('A peak'));
   await assert.rejects(finish(), unconfirmed);
   assert.equal(queue.discard(), true);
-  assert.deepEqual([pending.at(-1), queue.captionUnderWay('dunes')], [{ active: false }, undefined]);
+  assert.deepEqual(pending.at(-1), { active: false });
   await sleep(20);
   const before = asked.length;
   assert.deepEqual(await finish(), { revision: 'r1' });

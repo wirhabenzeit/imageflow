@@ -46,9 +46,9 @@ final class AppTemplates {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("starters.json")), let starters = try? JSONDecoder().decode([Starter].self, from: data) else { return [] }
         return starters.map { .init(folder: folder.appendingPathComponent($0.folder + "/template", isDirectory: true), bookName: $0.defaultName) }
     }
-    /// Names what loads a template: the page of the editor, whose file names the scripts with their hashes, and the compiler.
+    /// Names what loads a template: the page that draws sheets, whose file names its scripts with their hashes, and the compiler.
     private static var reader: String {
-        let page = (try? Data(contentsOf: resources.appendingPathComponent("editor/index.html"))) ?? Data()
+        let page = (try? Data(contentsOf: resources.appendingPathComponent("editor/render.html"))) ?? Data()
         return SHA256.hash(data: page + Data(EsbuildTemplateCompiler.inApp().fingerprint.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 

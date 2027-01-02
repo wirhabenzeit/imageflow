@@ -1,6 +1,6 @@
 import Foundation
 
-/// The pages of one window, around the frames that draw its book (`BookPageServer`): the sheet that is edited (mac/web/sheet-editor.tsx), the presentation, and the
+/// The pages of one window, around the frames that draw its book (`BookPageServer`): the sheet that is edited (mac/web/editor.tsx), the presentation, and the
 /// book as it is now. Nothing listens anywhere, and nobody else can ask.
 public final class EditorPage: Sendable {
     public static let url = BookPageServer.editorOrigin + "/"
@@ -27,11 +27,8 @@ public final class EditorPage: Sendable {
         guard upload == nil else { return .nothing(405) }
         let steps = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
         switch steps {
-        case [""]: return sheetPage
-        case ["__imageflow", "sheet-editor.js"]: return server.file("sheet-editor.js", "text/javascript")
-        case ["__imageflow", "sheet-editor.css"]: return server.file("sheet-editor.css", "text/css")
-        case ["presentation"]: return presentationPage
-        case ["__imageflow", "presentation-bridge.js"]: return server.file("presentation-bridge.js", "text/javascript")
+        case [""]: return document(.editor)
+        case ["presentation"]: return document(.presentation)
         case ["__imageflow", "project"]:
             guard let book = await server.waiting(for: { server.newest(of: scope) }) else { return Self.failure("The editor has no open book.") }
             return Self.json(book.summary)
@@ -54,20 +51,5 @@ public final class EditorPage: Sendable {
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data: blob: "
             + "\(render); frame-src \(render); frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
     }
-    /// The sheet that is edited: its script brings the channel to the app with it.
-    private var sheetPage: PageAnswer {
-        PageAnswer(Data(Self.sheet.utf8), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": policy])
-    }
-    private static let sheet = """
-        <!doctype html>
-        <html lang="en"><head><meta charset="utf-8"><title>ImageFlow</title><link rel="stylesheet" href="/__imageflow/sheet-editor.css"></head>
-        <body><div id="root"></div><script src="/__imageflow/sheet-editor.js"></script></body></html>
-
-        """
-    /// The renderer app at its presentation (src/PresentationWindow.tsx), behind the script with its way to the app.
-    private var presentationPage: PageAnswer {
-        guard var text = try? String(contentsOf: server.app.appendingPathComponent("index.html"), encoding: .utf8), let first = text.range(of: "<script") else { return .nothing(404) }
-        text.insert(contentsOf: "<script src=\"/__imageflow/presentation-bridge.js\"></script>\n    ", at: first.lowerBound)
-        return PageAnswer(Data(text.utf8), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": policy])
-    }
+    private func document(_ page: BuiltPage) -> PageAnswer { PageAnswer.document(page, in: server.app, policy: policy, ["cache-control": "no-store"]) ?? .nothing(404) }
 }

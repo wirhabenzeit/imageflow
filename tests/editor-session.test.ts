@@ -187,8 +187,8 @@ test('an editor tells its changes as commands: the documentâ€™s, or the elementâ
   assert.deepEqual(editorOperations({ kind: 'element', spread: 'feb', page: 'left', element: 'grid' }, { values: { size: 2 }, spread: { wide: true } }), [
     { op: 'set_parameter', scope: 'element', spread: 'feb', page: 'left', owner: 'grid', key: 'size', value: 2 },
     { op: 'set_parameter', scope: 'spread', spread: 'feb', page: 'left', key: 'wide', value: true }]);
-  assert.deepEqual(editorOperations({ kind: 'element', spread: '.cover', element: 'grid' }, { values: { size: 2 }, spread: { wide: true } }).map(({ op, value, ...at }) => at),
-    [{ scope: 'element', cover: true, owner: 'grid', key: 'size' }, { scope: 'cover', key: 'wide' }]);
+  assert.deepEqual(editorOperations({ kind: 'element', spread: '.cover', element: 'grid' }, { values: { size: 2 }, spread: { wide: true } }),
+    [{ op: 'set_parameter', scope: 'element', cover: true, owner: 'grid', key: 'size', value: 2 }, { op: 'set_parameter', scope: 'cover', key: 'wide', value: true }]);
 });
 
 test('a refreshed context follows the format the newer book chose', () => {

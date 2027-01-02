@@ -110,25 +110,28 @@ public final class SidebarModel {
 
     // MARK: - The menu of a sheet
 
-    public indirect enum MenuEntry {
-        case item(String, isEnabled: Bool = true, isChecked: Bool = false, @MainActor () -> Void)
-        case submenu(String, [MenuEntry])
-        case separator
+    public typealias MenuEntry = ImageFlowUI.MenuEntry
+    public struct LayoutMenu {
+        let choices: [LayoutChoice], current: String?, choose: @MainActor (String) -> Void
+        public init(choices: [LayoutChoice], current: String?, choose: @escaping @MainActor (String) -> Void) { (self.choices, self.current, self.choose) = (choices, current, choose) }
     }
     /// As the spread menu of the Electron app, in its order. The sheet is selected first, as by a left click, so the menu always acts on the one under the pointer. The cover has none.
-    public func menu(for index: Int) -> [MenuEntry]? {
+    /// `layouts`: those of one page of a sheet that has a layout for each. `isEditing`: something is open on the sheet, whose keys these would be: only its layout can be chosen then.
+    public func menu(for index: Int, isEditing: Bool = false, layouts: LayoutMenu? = nil) -> [MenuEntry]? {
         guard list.sheets.indices.contains(index), !list.sheets[index].isCover else { return nil }
         list.pick(index)
         let can = actions(for: index), sheet = list.sheets[index], isGroup = list.isGroup
         let targets = isGroup ? list.selectedIDs : [sheet.id]
         func item(_ title: String, _ command: SpreadCommand, _ isEnabled: Bool) -> MenuEntry {
-            .item(title, isEnabled: isEnabled) { [weak self] in self?.run(command, on: command == .newSpread ? [sheet.id] : targets) }
+            .item(title, isEnabled: isEnabled && !isEditing) { [weak self] in self?.run(command, on: command == .newSpread ? [sheet.id] : targets) }
         }
         var menu = [item("New Spread", .newSpread, can.add), item(SpreadCommandRules.title("Duplicate", for: targets.count), .duplicate, can.duplicate), .separator,
                     item("Move Up", .moveUp, can.up), item("Move Down", .moveDown, can.down),
                     item("Move to Start", .moveToStart, can.start), item("Move to End", .moveToEnd, can.end)]
         if sheet.isSwappable, !isGroup { menu.append(item("Swap Pages", .swapPages, true)) }
-        if let row = state?.rows[index], row.layoutChoices.count > 1, !isGroup {
+        if let layouts, !isGroup {
+            if layouts.choices.count > 1 { menu += [.separator, .submenu("Change Layout", layouts.choices.map { choice in .item(choice.label, isChecked: choice.id == layouts.current) { layouts.choose(choice.id) } })] }
+        } else if let row = state?.rows[index], row.layoutChoices.count > 1, !isGroup {
             menu += [.separator, .submenu("Change Layout", row.layoutChoices.map { choice in
                 .item(choice.label, isChecked: choice.id == row.layout) { [weak self] in self?.run(.chooseLayout(choice.id), on: [sheet.id]) }
             })]

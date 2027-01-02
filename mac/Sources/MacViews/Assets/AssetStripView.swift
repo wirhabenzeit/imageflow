@@ -426,8 +426,8 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
 
     // MARK: - Context menu
 
-    /// The tile menu, for the selection (a right-click on an unselected tile selects it first), the
-    /// Electron asset menu's order (src/asset-menu.ts) with the native shell's own first item for a text:
+    /// The tile menu, for the selection (a right-click on an unselected tile selects it first), in
+    /// this order, with an item of its own first for a text:
     /// Quick Look, Place on Current Spread, its placements, Rename… where the book owns the file, Show in
     /// Finder, the text's own Edit items, then the provider and repair commands (Show in Lightroom Classic
     /// for a reachable catalog, Open Lightroom Classic while its photos are offline, Retry where no provider
@@ -463,8 +463,8 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
             // A note in a vault opens there; any other text in the default app.
             menu.addItem(AssetMenuItem("Open in " + program.name) { program.open() })
         } else { add(.openInApp) { _ in "Open in Default App" } }
-        // The repair section as the Electron asset menu orders it, offered only for sources that are not
-        // available and only where their provider says a repair exists (src/asset-menu.ts assetMenu).
+        // The repair section is offered only for sources that are not
+        // available and only where their provider says a repair exists.
         add(.showInLightroom) { _ in "Show in Lightroom Classic" }
         add(.refreshLightroom) { _ in "Refresh from Lightroom Classic" }
         add(.showInPhotos) { _ in "Show in Photos" }

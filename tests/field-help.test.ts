@@ -18,7 +18,3 @@ test('a control description shows under the field and replaces the parameter hel
   assert.match(html, /<small class="field-description">How close the map is.<\/small>/);
   assert.doesNotMatch(html, /title=/);
 });
-
-test('compact fields put the help in their tooltip', () => {
-  assert.match(field({ compact: true }), /title="Zoom\nHigher values zoom in."/);
-});

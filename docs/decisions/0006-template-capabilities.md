@@ -69,6 +69,16 @@ The bundle size limit and the existing rules (no paths outside `template/`, no l
 - **No credentials from the app.** Frames stay sandboxed, without cookies or the app's session. API keys, if a provider needs one, are a document parameter the user enters (`p.text({ secret: true })` stored outside `project.json` is a possible follow-up, not part of this decision).
 - The MCP authoring context lists a template's declared and approved origins.
 
+#### Frames and their sandbox
+
+*Noted 2027-01-02 (#809), for the native app.* Every frame that runs template code has the attribute `sandbox="allow-scripts allow-same-origin"`; those of a template's own editors have `allow-forms`, too, as a form that may not be submitted does not hear of Return in its fields. It was tried with the templates of `sample/`.
+
+- **What it adds.** The app refused popups, downloads and navigations of a frame already, below the page. Now Chromium refuses them first, and with them dialogs and every move of the page around the frame.
+- **Why `allow-same-origin` stays.** The two values together undo a sandbox only where the frame has the origin of the page around it, as it could then take the attribute away. A render page never has it: the app serves it from `https://render` and its own page from `https://editor`, and the web viewer uses two hosts as well. Without it the frame has the origin `null`. WebKit's has (its answers carry the policy `sandbox allow-scripts`), because nothing else there keeps WebRTC in. In Chromium that
+  limit is set below the page, and an origin of `null` would cost more than it brings: every answer for a picture, font, worker or module would have to be open to any origin, the storage that map libraries use would throw, and the page could know a frame's messages only by their window and no longer by their origin, too. This was weighed and not built.
+- **What then protects the app** is what the tests hold: the frame cannot reach into the page, as its origin is another (`testTheFramesOfTheTemplateAreSandboxed`), what it sends on the app's channel is not listened to (`testAFrameOfTheTemplateCannotSpeakForThePage`), and where it goes and what it loads is decided by the app (`mac/checks/sandbox.mjs`, `HiddenPageContractAppTests`).
+- **Limits.** All frames of a book share the origin `https://render`, and in Chromium one renderer process, so a template is not kept from its own other frames. In WebKit forms are not submitted.
+
 ### 4. Purity, and how it is checked
 
 `render` and `anchors` stay synchronous functions of their input, and they never change the book. Everything asynchronous goes through `<RenderedImage>`. With npm libraries in reach, this ADR adds enforcement:

@@ -3,7 +3,7 @@
 // does not disturb it, and one of the field itself pauses it, with what was typed kept.
 import { useCallback, useRef, useState } from 'react';
 import type { InlineEditing } from '../../../src/LiveSheetFrame';
-import type { EditOperations } from '../../../src/edit-operations';
+import type { EditOperations, TypedDraft } from '../../../src/edit-operations';
 import type { TemplateInfo } from '../../../src/template-info';
 import { targetKey } from '../../../src/edit-targets';
 import { readEdit, resolveEditPath } from '../../../src/editing';
@@ -76,12 +76,17 @@ export function useText(view: SheetView, queue: EditQueue) {
     },
     close,
     /** Saves what was typed, as the editor says it: over the value it opened with. */
-    save(operations: EditOperations | undefined, label = 'Text updated'): Promise<boolean> {
-      if (!open || !operations || typeof operations === 'function') return Promise.resolve(false);
-      if ('caption' in operations) return queue.run({ label, caption: operations.caption });
+    save(operations: EditOperations, label: string, draft: TypedDraft): Promise<boolean> {
+      if (!open) return Promise.resolve(false);
+      if ('caption' in operations) return queue.run({ label, draft, caption: operations.caption });
       const { spread: state, target: { page } } = open.held, field = fieldOf(open.held), layout = scopeSpread(state, page)?.definition;
       if (!field || layout === undefined) return Promise.resolve(false);
-      return queue.run(fieldEdit({ spread: state.id, ...(page ? { page } : {}), layout }, operations, field.path, open.stored, label));
+      return queue.run({ ...fieldEdit({ spread: state.id, ...(page ? { page } : {}), layout }, operations, field.path, open.stored, label), draft }).then((isSaved) => {
+        // What the editor saves after this is over this.
+        const [set] = operations;
+        if (isSaved && set.op === 'set_parameter') open.stored = set.value;
+        return isSaved;
+      });
     },
   };
 }

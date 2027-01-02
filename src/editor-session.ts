@@ -121,7 +121,7 @@ export function applyEditorChanges(state: EditorState, target: EditorTarget, cha
 export function editorOperations(target: EditorTarget, changes: EditorDraft): EditOperation[] {
   const sheet = { id: target.spread, page: target.page, cover: target.spread === coverInstance };
   const set = (values: Values, at: { scope: 'document' | 'element' | 'spread'; owner?: string }) =>
-    Object.entries(values).map(([key, value]) => ({ op: 'set_parameter', ...parameterAddress(sheet, { ...at, key }), value }));
+    Object.entries(values).map(([key, value]) => ({ op: 'set_parameter' as const, ...parameterAddress(sheet, { ...at, key }), value }));
   if (target.kind === 'document') return set(changes.values, { scope: 'document' });
   return [...set(changes.values, { scope: 'element', owner: target.element }), ...set(changes.spread, { scope: 'spread' })];
 }

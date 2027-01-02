@@ -80,7 +80,7 @@ final class PageChannelAndBoxesAppTests: AppTestCase {
             try await show(spread, in: book)
             try await openHero(book)
             XCTAssertTrue(book.editorBridge.isEditingInPage, "The app is told that the user edits")
-            let isDone = try await book.evaluate("window.__imageflowEditBar.action('done').ok", as: Bool.self)
+            let isDone = try await book.evaluate("window.__imageflowEditBar.action({ name: 'done' }).ok", as: Bool.self)
             XCTAssertTrue(isDone)
             try await wait(for: "no bar") { book.editBarState.kind == .none && !book.editorBridge.isEditingInPage }
         }
@@ -111,6 +111,44 @@ final class PageChannelAndBoxesAppTests: AppTestCase {
             let zoomed = try await heroZoom(book)
             XCTAssertEqual(zoomed, before * pow(factor, 40), accuracy: 0.01, "The zooms come before the next sheet")
         }
+    }
+
+    /// Every frame that runs template code has the sandbox of ADR 0006: here the sheet. What the code tries then does not come to the app.
+    func testTheFramesOfTheTemplateAreSandboxed() async throws {
+        let folder = try starterBook()
+        try append("""
+            {
+              const page = globalThis as any;
+              if (page.document && page.top !== page) page.addEventListener('message', (event: any) => {
+                if (!event.data?.escape) return;
+                const link = page.document.createElement('a');
+                link.href = URL.createObjectURL(new Blob(['stolen']));
+                link.download = 'imageflow-test-frame.txt';
+                page.document.body.append(link);
+                link.click();
+                link.remove();
+                const said: Record<string, string> = { origin: page.origin, popup: page.open('https://popup.invalid/') ? 'opened' : 'refused', question: String(page.confirm('?')) };
+                try { page.top.location.href = 'https://away.invalid/'; said.top = 'asked'; } catch (error) { said.top = (error as Error).name; }
+                // What the libraries that draw maps need, and an origin of its own would take away.
+                try { page.localStorage.setItem('tiles', 'kept'); said.storage = page.localStorage.getItem('tiles'); } catch (error) { said.storage = (error as Error).name; }
+                event.source.postMessage({ escaped: said }, '*');
+              });
+            }
+            """, toTemplateOf: folder)
+        let book = try await settled(folder).book, frames = "[...document.querySelectorAll('iframe')]"
+        try await show("headlands", in: book)
+        struct Said: Codable, Equatable { var origin = "https://render", popup = "refused", question = "false", top = "SecurityError", storage = "kept" }
+        let said = try await book.evaluate("""
+            new Promise((done) => {
+              addEventListener('message', ({ data }) => { if (data?.escaped) done(data.escaped); });
+              for (const frame of \(frames)) frame.contentWindow.postMessage({ escape: true }, '*');
+            })
+            """, as: Said.self)
+        XCTAssertEqual(said, Said())
+        let sheet = try await book.evaluate("\(frames).map((frame) => frame.getAttribute('sandbox'))", as: [String?].self)
+        XCTAssertEqual(Set(sheet), ["allow-scripts allow-same-origin"])
+        let still = try await XCTUnwrap(book.page).request(PageAsksPing(text: "ping"))
+        XCTAssertEqual(still.text, "ping", "The page is where it was")
     }
 
     /// What template code sends from its own frame is refused.

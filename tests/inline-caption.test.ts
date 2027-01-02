@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { markedEdits, numberOccurrences } from '../src/edit-targets';
 import { mm, pageSequence, printFormat, resolveFormat } from '../src/format';
-import { captionElsewhere, captionPhoto, printedCaption, saveInlineCaption } from '../src/inline-caption';
+import { captionElsewhere, captionPhoto, printedCaption } from '../src/inline-caption';
 import { captionParameter, textProblem } from '../src/inline-text';
 import { layoutFootprint } from '../src/layouts';
 import { p } from '../src/parameters';
@@ -75,39 +75,15 @@ const files = (caption?: string, params: Record<string, boolean> = {}) => ({
   photoIndex: { photo: { path: 'photos/photo.jpg', ...(caption === undefined ? {} : { caption }) } } as Record<string, { path: string; caption?: string }>,
   project: projectSchema.parse({ schemaVersion: 2, title: 'Captions', template: { id: 'captions', version: '1' }, spreads: [sheet('switched', params)] }),
 });
-const at = { spread: 's', box: 'hero', layout: 'switched' };
-const parameters = { showCaption };
 
 test('a typed caption is printed caption first: the book’s own, even empty, else its provider’s', () => {
   assert.equal(printedCaption({ photoIndex: files().photoIndex, photoProvided: { photo: { caption: 'From Photos' } } }, 'photo'), 'From Photos');
   assert.equal(printedCaption({ photoIndex: files('').photoIndex, photoProvided: { photo: { caption: 'From Photos' } } }, 'photo'), '');
   assert.equal(printedCaption(files('Own'), 'photo'), 'Own');
   assert.equal(printedCaption(files(), 'missing'), '');
+  const at = { spread: 's', box: 'hero', layout: 'switched' };
   assert.equal(captionPhoto(files().project, at), 'photo');
   assert.equal(captionPhoto(files().project, { ...at, layout: 'always' }), undefined, 'another layout is another box');
-});
-
-test('a finished caption saves to the photo as Edit Caption… does, and never over newer text', () => {
-  const first = files();
-  assert.equal(saveInlineCaption(first, first, at, parameters, 'photo', '', 'At the pass'), true);
-  assert.equal(first.photoIndex.photo.caption, 'At the pass');
-  assert.equal(first.project.spreads[0].boxes.hero.params.showCaption, true, 'the first caption switches Show caption on (UI-014)');
-  const off = files('Before', { showCaption: false });
-  assert.equal(saveInlineCaption(off, off, at, parameters, 'photo', 'Before', 'After'), true);
-  assert.equal(off.project.spreads[0].boxes.hero.params.showCaption, false, 'a switch the user turned off stays off');
-  const changed = files('Newer');
-  assert.equal(saveInlineCaption(changed, changed, at, parameters, 'photo', 'Older', 'Typed'), false);
-  assert.equal(changed.photoIndex.photo.caption, 'Newer');
-  const replaced = files();
-  replaced.project.spreads[0].boxes.hero.photo = 'other';
-  assert.equal(saveInlineCaption(replaced, replaced, at, parameters, 'photo', '', 'Typed'), false, 'the box shows another photo by now');
-  const relaid = files();
-  relaid.project.spreads[0].definition = 'always';
-  assert.equal(saveInlineCaption(relaid, relaid, at, parameters, 'photo', '', 'Typed'), false, 'the spread shows another layout by now');
-  const provided = files();
-  assert.equal(saveInlineCaption(provided, { ...provided, photoProvided: { photo: { caption: 'From Photos' } } }, at, parameters, 'photo', 'From Photos', 'Mine'), true);
-  assert.equal(provided.photoIndex.photo.caption, 'Mine');
-  assert.equal(provided.project.spreads[0].boxes.hero.params.showCaption, undefined, 'a provider’s caption was a caption already');
 });
 
 test('the hint says where else the photo, and so its caption, is placed', () => {

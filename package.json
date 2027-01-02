@@ -14,7 +14,7 @@
     "node": "^22.20.0 || ^24.12.0 || >=25.0.0"
   },
   "scripts": {
-    "build": "npm run generate:authoring && npm run generate:protocol -- --check && node scripts/generate-version.mjs --check && tsc --noEmit && tsc -p mac/web && tsc -p sample/starter/template && tsc -p sample/calendar/template && tsc -p sample/typography/template && tsc -p tests/types && tsc -p viewer && vite build",
+    "build": "npm run generate:authoring && npm run generate:protocol -- --check && node scripts/generate-version.mjs --check && tsc --noEmit && tsc -p mac/web && tsc -p sample/starter/template && tsc -p sample/calendar/template && tsc -p sample/typography/template && tsc -p tests/types && tsc -p viewer && node mac/web/build.mjs --out .build/pages",
     "viewer:build": "tsc -p viewer && vite build --config viewer/vite.config.ts",
     "viewer:dev": "vite build --config viewer/vite.config.ts --mode development && npx wrangler dev --config viewer/wrangler.jsonc --env local --port 5173 --ip 127.0.0.1",
     "start:mac": "npm run build && node mac/run.mjs",

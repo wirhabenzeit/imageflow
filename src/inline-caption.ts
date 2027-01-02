@@ -1,14 +1,11 @@
-import { captionEdit } from './CaptionField';
 import type { ProjectSummary } from './book-summary';
 import type { SourceUsage } from './editing';
 import { editableSpread } from './page-editor';
-import type { Parameters } from './parameters';
 import { sheetIn } from './project';
-import type { PageSide, Project, ProjectFiles } from './project';
+import type { PageSide, Project } from './project';
 
-// Typing a photo's caption where ctx.Caption prints it (UI-019). The caption is the photo's, so it is read from and
-// saved to the photo's entry, exactly as Edit Caption… saves it; the box only says which photo, and its Show caption
-// switch, which the first caption turns on (UI-014). The inline text editor types it as a multiline plain string
+// Typing a photo's caption where ctx.Caption prints it (UI-019). The caption is the photo's, and the app saves it there, exactly as Edit Caption… does
+// (`saveCaption` of page-protocol.ts). The inline text editor types it as a multiline plain string
 // (`captionParameter` in inline-text.ts, which the render frame shares without this module's app imports).
 
 type CaptionFiles = Pick<ProjectSummary, 'photoIndex' | 'photoProvided'>;
@@ -27,22 +24,6 @@ export type CaptionPlace = { spread: string; page?: PageSide; box: string; layou
 export function captionPhoto(project: Project, at: CaptionPlace) {
   const state = editableSpread(sheetIn(project, at.spread), at.page);
   return state?.definition === at.layout && Object.hasOwn(state.boxes, at.box) ? state.boxes[at.box].photo : undefined;
-}
-
-/**
- * Saves a typed caption when the shared save queue runs, as one Undo step, only while nothing it was typed over has
- * changed: the box still shows the same photo in the same layout, and the photo's caption is still the one typing
- * started from. Otherwise it saves nothing and returns false, so newer saved text is never overwritten.
- */
-export function saveInlineCaption(files: ProjectFiles, summary: CaptionFiles, at: CaptionPlace, parameters: Parameters | undefined,
-  photo: string, before: string, value: string) {
-  if (captionPhoto(files.project, at) !== photo || !Object.hasOwn(files.photoIndex, photo)) return false;
-  if (printedCaption({ photoIndex: files.photoIndex, photoProvided: summary.photoProvided }, photo) !== before) return false;
-  captionEdit(summary, photo, value, parameters && { parameters, find: ({ project }) => {
-    const state = editableSpread(sheetIn(project, at.spread), at.page);
-    return state?.definition === at.layout ? state.boxes[at.box] : undefined;
-  } })(files);
-  return true;
 }
 
 /**

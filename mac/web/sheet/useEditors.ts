@@ -2,14 +2,11 @@
 // (useText.ts), the parameters of a node, box or element (usePopover.ts), and those a template brings (useTemplateEditor.ts).
 // What opens one is a click, Tab, the box's menu, or the app, whose Inspector names a box or a field (`selectOwner`) and
 // whose book settings name an editor of the document (`openEditor`).
-import { useRef } from 'react';
 import { clickWithin, editedPlace } from '../../../src/inline-editors';
 import { targetKey } from '../../../src/edit-targets';
 import { textFits } from '../../../src/inline-text';
 import type { PageSide } from '../../../src/project';
 import type { PageAsks, PageEvents } from '../../../src/page-protocol';
-import { boxMenuEdit, boxMenuItems, takeWindowEntry } from './boxMenu';
-import type { BoxPlace } from './actions';
 import type { EditQueue } from './edits';
 import type { Located } from './geometry';
 import type { SheetHost } from './host';
@@ -46,25 +43,24 @@ export function useEditors(host: SheetHost, queue: EditQueue, view: SheetView, s
     select(spread, page);
   }
 
-  /** The settings of a box or element. For a photo box that is where its photo is chosen, and `caption` typed. */
-  function openSettings(spread: string, owner: BoxOwner, caption = false): Selection {
+  /** The settings of a box or element. For a photo box that is where its photo is chosen. */
+  function openSettings(spread: string, owner: BoxOwner): Selection {
     if (!ownerDeclaration(view, spread, owner)) return { opened: false, reason: 'not drawn' };
     makeWay('popover', { spread, page: owner.page });
-    popover.startOwner(spread, owner, caption);
+    popover.startOwner(spread, owner);
     return { opened: true, kind: 'popover', label: ownerDeclaration(view, spread, owner)?.label ?? owner.id };
   }
-  function openPhoto(at: BoxAt, caption = false): Selection {
+  function openPhoto(at: BoxAt): Selection {
     if (!view.interactive) { notice(updating.reason!, false); return updating; }
     const { active } = crop, label = declarationOf(view, at, true)?.label ?? at.box;
     // The photo that is selected stays so, and nothing of its crop is lost.
     if (active && active.spread === at.spread && active.page === at.page && active.box === at.box) {
-      if (caption) crop.askCaption();
       select(at.spread, at.page);
       return { opened: true, kind: 'crop', label };
     }
     // An item beyond what its set shows is not on the page, so there is no photo to select there.
     if (declarationOf(view, at)) {
-      const blocked = crop.start(at, caption);
+      const blocked = crop.start(at);
       if (!blocked) {
         makeWay('crop', at);
         return { opened: true, kind: 'crop', label };
@@ -72,7 +68,7 @@ export function useEditors(host: SheetHost, queue: EditQueue, view: SheetView, s
       // An empty box has nothing to select; a photo that cannot be selected says why, and has its crop in numbers.
       if (sourceOf(view, at)) notice(blocked, false);
     }
-    return openSettings(at.spread, { type: 'photo', id: at.box, page: at.page }, caption);
+    return openSettings(at.spread, { type: 'photo', id: at.box, page: at.page });
   }
   function openElement(spread: string, element: string, page?: PageSide): Selection {
     if (!templateEditor.startElement(spread, element, page)) return { opened: false, reason: view.interactive ? 'no editor' : updating.reason };
@@ -106,8 +102,12 @@ export function useEditors(host: SheetHost, queue: EditQueue, view: SheetView, s
         text.start(target);
         return { opened: true, kind: 'text' };
       }
-      // A caption that is too small or turned to be typed where it is printed is typed in the photo's own field.
-      if (target.caption !== undefined) return openPhoto({ spread: target.spread, page: target.page, box: target.caption }, true);
+      // A caption that is too small or turned to be typed where it is printed is typed in the app's field for it.
+      if (target.caption !== undefined) {
+        const at = { spread: target.spread, page: target.page, box: target.caption };
+        host.hostWindow.editCaption(at);
+        return { opened: true, kind: 'caption', label: declarationOf(view, at, true)?.label ?? at.box };
+      }
     }
     makeWay('popover', target);
     popover.start(target);
@@ -154,31 +154,6 @@ export function useEditors(host: SheetHost, queue: EditQueue, view: SheetView, s
     return true;
   }
 
-  // A menu stays open as long as the user likes: what it opens is of the page as it is by then.
-  const latest = useRef({ openPhoto, view });
-  latest.current = { openPhoto, view };
-  /** The menu of a photo or text box, shown by the app where the click was. */
-  async function menu(at: BoxAt, kind: 'photo' | 'text') {
-    const { summary } = view.facts, layout = stateOf(view, at.spread, at.page)?.definition;
-    if (!summary || layout === undefined) return;
-    const source = sourceOf(view, at)?.id;
-    const choice = await host.showContextMenu(boxMenuItems(summary, kind, source, !cropBlocked(view, at)));
-    if (!choice || summary.id !== latest.current.view.facts.summary?.id) return;
-    if (takeWindowEntry(host, choice, { ...at, kind }, source) || source === undefined) return;
-    if (choice.command === 'box-adjust-crop' || choice.command === 'box-edit-caption') {
-      latest.current.openPhoto(at, choice.command === 'box-edit-caption');
-      return;
-    }
-    const place: BoxPlace = { ...at, layout, kind, source }, name = declarationOf(view, at, true)?.label ?? at.box;
-    if (choice.command === 'box-remove-photo') {
-      crop.drop();
-      crop.empty(place, name);
-      return;
-    }
-    const edit = boxMenuEdit(choice.command, place, name);
-    if (edit) void queue.run(edit);
-  }
-
   const { active } = templateEditor, { shown: settings } = popover;
   const placed = (at: { spread: string; page?: PageSide }) => ({ active: true, spread: at.spread, ...(at.page ? { page: at.page } : {}) });
   const editing: PageEvents['editing'] = text.shown ? { ...placed(text.shown.target), label: 'text editor', field: text.shown.target.edits.join(', ') || text.shown.target.caption }
@@ -187,7 +162,7 @@ export function useEditors(host: SheetHost, queue: EditQueue, view: SheetView, s
         : crop.active ? { ...placed(crop.active), label: 'crop editor', field: crop.active.box }
           : { active: false };
   return {
-    crop, text, popover, templateEditor, step, click, menu, selectOwner, openEditor, openPhoto, openElement,
+    crop, text, popover, templateEditor, step, click, selectOwner, openEditor, openPhoto, openElement,
     /** An editor is open, or its overlay still on the sheet: the keys and commands of the sheet are not for it. */
     isOpen: !!text.shown || crop.isOpen || !!settings || templateEditor.isOpen,
     /** The photo the app names is the one that is selected. */

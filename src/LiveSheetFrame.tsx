@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { SheetMetadata } from './book-geometry';
-import { isRenderOrigin, renderOrigin, renderTarget } from './origins';
+import { frameSandbox, isRenderOrigin, renderOrigin, renderTarget } from './origins';
 import type { PageSide, RenderProject } from './project';
 import { canReuseRender } from './revision-reuse';
 
@@ -427,7 +427,7 @@ export function LiveSheetFrame({
       const frame = state.frames[id];
       const isShown = id === shownId;
       const isCurrent = id === state.targetId;
-      return <iframe key={id} title={'Sheet ' + spread} tabIndex={-1}
+      return <iframe key={id} title={'Sheet ' + spread} tabIndex={-1} sandbox={frameSandbox}
         className={'canvas-live-frame' + (isShown ? '' : ' canvas-live-frame-pending')}
         data-spread={spread} data-current={isCurrent || undefined} data-revision={frame.revision}
         data-ready={frame.ready && isShown ? '' : undefined}

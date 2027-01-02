@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { plainText, saveInlineText, splitParagraphs, textEditorOwner, textFits, textProblem } from '../src/inline-text';
+import { plainText, splitParagraphs, textEditorOwner, textFits, textProblem } from '../src/inline-text';
 import { convertClosing } from '../src/formatted-text';
 import { parseRichValue, serializeRichValue } from '../src/inline-format';
 import { readEdit, resolveEditPath } from '../src/editing';
@@ -67,33 +67,4 @@ test('custom editor ownership wins for document, element and owned layout string
   assert.deepEqual(textEditorOwner(owned, 'title', 'heading'), { kind: 'element', element: 'note' });
   assert.equal(textEditorOwner(owned, 'title', 'boxes.hero.caption'), undefined);
   assert.equal(textEditorOwner(owned, 'missing', 'heading'), undefined);
-  const project = projectSchema.parse({ schemaVersion: 1, title: 'Book', template: { id: 'test', version: '1' },
-    spreads: [{ id: 'one', definition: 'title' }] });
-  const before = structuredClone(project);
-  for (const path of ['document.title', 'elements.note.text', 'heading']) {
-    // The draft was opened when there was no owner. Adding an owner before the save queue runs must reject it.
-    const target = resolveEditPath(template, 'title', path)!;
-    assert.equal(saveInlineText(project, owned, 'one', 'title', target, 'Default', 'Changed'), false);
-  }
-  assert.deepEqual(project, before);
 });
-
-for (const path of ['heading', 'document.title', 'boxes.hero.caption', 'elements.note.text']) {
-  test('inline text uses the existing saved scope: ' + path, () => {
-    const project = projectSchema.parse({ schemaVersion: 1, title: 'Book', template: { id: 'test', version: '1' },
-      spreads: [{ id: 'one', definition: 'title' }, { id: 'two', definition: 'title' }] });
-    const target = resolveEditPath(template, 'title', path)!;
-    assert.ok(saveInlineText(project, template, 'one', 'title', target, 'Default', 'First\nSecond'));
-    assert.equal(readEdit(project, project.spreads[0], target), 'First\nSecond');
-    assert.equal(readEdit(project, project.spreads[1], target), path.startsWith('document.') ? 'First\nSecond' : 'Default');
-    const saved = structuredClone(project);
-    assert.equal(saveInlineText(project, template, 'one', 'title', target, 'Default', 'stale'), false);
-    assert.deepEqual(project, saved);
-    assert.equal(saveInlineText(project, template, 'one', 'other-layout', target, 'First\nSecond', 'wrong layout'), false);
-    assert.equal(saveInlineText(project, template, 'one', 'title', target, 'First\nSecond', 'x'.repeat(31)), false);
-    const changed = { ...template, spreads: { title: { ...template.spreads.title,
-      parameters: { heading: { ...field, maxLength: 10 } } } } };
-    if (path === 'heading') assert.equal(saveInlineText(project, changed, 'one', 'title', target, 'First\nSecond', 'changed'), false);
-    assert.deepEqual(project, saved);
-  });
-}

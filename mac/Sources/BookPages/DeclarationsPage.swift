@@ -1,7 +1,7 @@
 import Foundation
 import ImageFlowTemplateCompiler
 
-/// The page that runs a compiled template to learn what it declares: `view=declarations` of src/render.tsx, in the built editor app. Nothing serves it: each of
+/// The page that runs a compiled template to learn what it declares: `view=declarations` of src/render.tsx, in the page that draws sheets (`BuiltPage.render`). Nothing serves it: each of
 /// its requests is answered here, from that app and the one template, and all others are refused. It is given no photo, text or file of the book, and draws nothing.
 public struct DeclarationsPage: Sendable {
     public let url: String
@@ -12,7 +12,7 @@ public struct DeclarationsPage: Sendable {
     private let files: [String: Data]
     private let data: Data
 
-    /// `file`: the compiled template (`BookTemplate.Outcome.bundle`). `app`: the folder of the built editor app. `templateID`: of the template that the book names, which the page
+    /// `file`: the compiled template (`BookTemplate.Outcome.bundle`). `app`: the folder of the built pages. `templateID`: of the template that the book names, which the page
     /// compares with the one that is there. `format`: the one the declarations are to be for; nil for the template's default one. Nil when the file is no whole bundle. Not for the main thread: it reads the file.
     public init?(bundle file: URL, app: URL, templateID: String, format: String? = nil, origin: String = PageOrigins.current.render) {
         guard let encoded = try? Data(contentsOf: file), let bundle = TemplateBundle(encoded: encoded) else { return nil }
@@ -50,7 +50,7 @@ public struct DeclarationsPage: Sendable {
         let asked = parts.percentEncodedPath
         switch asked {
         // Declarations need no network.
-        case path: return .document(in: app, policy: PageAnswer.policy())
+        case path: return .document(.render, in: app, policy: PageAnswer.policy())
         case path + "/data": return PageAnswer(data, "application/json; charset=utf-8")
         default: break
         }

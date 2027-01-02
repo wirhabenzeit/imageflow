@@ -1,11 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { CaptionField } from './CaptionField';
-import { CloseButton, useBarFlyout } from './EditingBar';
 import { Field } from './Fields';
 import type { ProjectSummary } from './book-summary';
-import type { EditOperation } from './edit-operations';
+import type { OperationOnBox } from './edit-operations';
 import type { TextHost } from './page-hosts';
-import type { SourceUsage } from './editing';
 import { boxBase } from './project';
 import { takePhotoOut } from './photo-sets';
 import type { SpreadState } from './project';
@@ -22,14 +18,14 @@ import type { Placement } from './spread';
 // is edited (its popover on the page, or the crop toolbar of a selected photo).
 
 /** `operation` says the same as a command about the box, from the layout as the update left it. The caller knows where the box is. */
-export type BoxOperation = (spread: PhotoLayout) => EditOperation | undefined;
+export type BoxOperation = (spread: PhotoLayout) => OperationOnBox | undefined;
 type Change<T = SpreadState> = (update: (spread: T) => void, notice: string, operation: BoxOperation) => void;
 type PhotoLayout = Pick<SpreadState, 'definition' | 'boxes'>;
 /** Takes a crop that was entered as numbers or reset, for a caller that says what the user did rather than change the layout. */
 type SetCrop = (placement: Placement, notice: string) => void;
 
 /** The crop a box has, as the command that sets it. */
-const cropOperation = ({ boxes, definition }: PhotoLayout, box: string) =>
+const cropOperation = ({ boxes, definition }: PhotoLayout, box: string): OperationOnBox | undefined =>
   boxes[box]?.photo ? { op: 'set_crop', ...placementIn(boxes[box], definition) } : undefined;
 
 // What a box's editor and the crop toolbar's menu do with its photo: choose another, take it out, and its crop as numbers.
@@ -73,11 +69,8 @@ export function PhotoContent({ summary, spread, box, label, change, setCrop, ins
   // Called after the photo is replaced or removed, such as to end a selection that showed the old photo.
   assigned?: () => void;
   inspect?: (source: SourceRef) => void; adjustCrop?: () => void;
-  // The caption of the box's photo, edited below it (UI-014); the crop toolbar has a button of its own.
-  // `printed` is false where the layout never prints the caption (CaptionField); the field shows there only when asked for,
-  // with Edit Caption… (`autoFocus`), as the toolbar's Caption… button does (UI-017), or `always`, as in the Cover
-  // Inspector, which has no Edit Caption… of its own.
-  caption?: { usage: SourceUsage; save: (photo: string, caption: string) => void; autoFocus?: boolean; done?: () => void; printed?: boolean; always?: boolean };
+  // Has the caption of the box's photo edited, which the app has a field for.
+  caption?: () => void;
   // The crop as numbers, for frames the template rotates, where dragging the photo is not available.
   cropping?: boolean; values?: boolean;
 }) {
@@ -116,47 +109,9 @@ export function PhotoContent({ summary, spread, box, label, change, setCrop, ins
         <button type="button" disabled={!moved} onClick={() => setCrop ? setCrop(centered, 'Crop reset') : change((item) => {
           if (item.boxes[box]?.photo) setPlacement(item.boxes[box], item.definition, centered);
         }, 'Crop reset', (item) => cropOperation(item, box))}>Reset Crop</button>
+        {caption && summary.photoIndex[assigned] && <button type="button" onClick={caption}>Edit Caption…</button>}
       </div>
       {cropValues}
-    </div>}
-    {assigned && caption && summary.photoIndex[assigned] && (caption.printed !== false || caption.autoFocus || caption.always) && <CaptionField key={assigned} summary={summary} photo={assigned} usage={caption.usage}
-      autoFocus={caption.autoFocus} done={caption.done} printed={caption.printed} save={(text) => caption.save(assigned, text)} />}
-  </div>;
-}
-
-// The panels of the crop toolbar's photo actions (the three dots, `CropBar`): choosing another photo, and the crop as
-// numbers. They are beside the menu that opens them, so clicking them keeps the crop session active; Escape closes the
-// innermost panel before the canvas handles it.
-export function CropPhotoPanel({ summary, photo: { assigned, choose, fields }, label, view, setView }: {
-  summary: ProjectSummary; photo: BoxPhoto; label: string; view: 'photos' | 'values'; setView: (view?: 'photos' | 'values') => void;
-}) {
-  const panel = useRef<HTMLDivElement | null>(null);
-  // The toolbar's part that holds the menu and this panel.
-  const root = useRef<HTMLElement | null>(null);
-  function close() {
-    setView(undefined);
-    root.current?.querySelector<HTMLElement>('.action-menu-trigger')?.focus({ preventScroll: true });
-  }
-  useEffect(() => {
-    (panel.current?.querySelector<HTMLElement>('.crop-photo-choices button:not(:disabled), input') ?? panel.current?.querySelector('button'))?.focus({ preventScroll: true });
-  }, [view]);
-  useBarFlyout(true, root, (escape) => { if (escape) close(); else setView(undefined); });
-  return <div ref={(node) => { panel.current = node; root.current = node?.parentElement ?? null; }} className="bar-flyout crop-action-panel" role="dialog" aria-label={view === 'photos' ? 'Replace photo in ' + label : 'Crop values'}>
-    <header><strong>{view === 'photos' ? 'Replace photo' : 'Crop values'}</strong><CloseButton label="Close photo actions" close={close} /></header>
-    {view === 'values' ? fields : <div className="crop-photo-choices" onKeyDown={(event) => {
-      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-      const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' ? -2 : 2;
-      buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : Math.max(0, Math.min(buttons.length - 1, at + step))]?.focus();
-    }}>
-      {Object.entries(summary.photoIndex).filter(([photo]) => photo !== assigned).map(([photo, entry]) =>
-        <button type="button" key={photo} data-photo={photo} disabled={!summary.photos[photo]} onClick={() => choose(photo)}>
-          {summary.photos[photo] && <img src={summary.photos[photo]} alt="" loading="lazy" />}
-          <span>{entry.title || photo}{!summary.photos[photo] && ' (missing)'}</span>
-        </button>)}
-      {Object.keys(summary.photoIndex).filter((photo) => photo !== assigned).length === 0 && <p className="muted">Import another photo to replace this one.</p>}
     </div>}
   </div>;
 }

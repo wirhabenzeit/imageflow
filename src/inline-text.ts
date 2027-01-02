@@ -42,6 +42,11 @@ export function textEditorOwner(template: Parameters<typeof resolveEditPath>[0],
 export const captionKey = 'caption';
 export const captionParameter: Extract<Parameter, { type: 'string' }> = { type: 'string', label: 'Caption', default: '', multiline: true };
 
+/** The name of a field that is typed in, under which the app keeps backups of it: a parameter at an occurrence's spread and page, or the caption of a photo box. It is in the files of
+ * mac/Sources/OpenBook/InlineDrafts.swift, so it stays as it is. */
+export const textField = (book: string, spread: string, page: string | undefined, key: string, captionBox?: string) =>
+  JSON.stringify([book, spread, page ?? '', captionBox === undefined ? key : 'caption:' + captionBox]);
+
 export function plainText(value: string, multiline: boolean) {
   const normalized = value.replace(/\r\n?|\u2029/g, '\n');
   return multiline ? normalized : normalized.replace(/\n/g, ' ');
@@ -57,16 +62,4 @@ export function splitParagraphs(value: string): string[] {
 export function textProblem(param: Parameter, value: string) {
   if (param.type !== 'string') return 'This field is not a string parameter.';
   return isParameterValue(param, value) ? '' : 'Use at most ' + param.maxLength + ' characters. Your typing is kept.';
-}
-
-// Recheck identity, declaration and value when the shared save queue runs, not just when Apply was clicked.
-// An unrelated change can coexist; a changed field or layout must never be overwritten by stale typing.
-export function saveInlineText(project: Project, template: Parameters<typeof resolveEditPath>[0], spreadId: string,
-  layout: string, field: EditTarget, before: string, value: string) {
-  const spread = sheetIn(project, spreadId);
-  const current = resolveEditPath(template, layout, field.path, field.page, spread && scopeSpread(spread, field.page));
-  if (!spread || (field.page && !spread.split) || scopeSpread(spread, field.page)?.definition !== layout || !current || JSON.stringify(current) !== JSON.stringify(field) ||
-      readEdit(project, spread, current) !== before || textProblem(current.param, value) || textEditorOwner(template, layout, field.path)) return false;
-  writeEdit(project, spreadId, current, value);
-  return true;
 }

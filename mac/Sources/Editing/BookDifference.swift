@@ -4,13 +4,14 @@ import ImageFlowBookCore
 
 /// What lies between two states of a book, for whoever shows the first and is to show the second.
 public struct BookDifference: Sendable {
-    /// A `LiveChange` with the new data of the changed sheets, as JSON.
-    public let change: String
+    public let change: LiveChange
+    /// The second one.
+    public let book: LiveBook
     /// The sheets that may look different; nil for all of them. Also one that is the same in both, but was another in a book in between: what was read then may still be on show.
     public let sheets: Set<String>?
     /// Whether what is said of the photos, texts and files may be another, or was in between: which there are, and on which pages each is.
     public let concernsSources: Bool
-    public init(change: String, sheets: Set<String>?, concernsSources: Bool = true) { (self.change, self.sheets, self.concernsSources) = (change, sheets, concernsSources) }
+    public init(change: LiveChange, to book: LiveBook, sheets: Set<String>?, concernsSources: Bool = true) { (self.change, self.book, self.sheets, self.concernsSources) = (change, book, sheets, concernsSources) }
 }
 
 extension EditQueue {
@@ -30,7 +31,7 @@ extension EditQueue {
             concernsSources = concernsSources || step.concernsSources(from: last.book, to: book)
             last = (next, book)
         }
-        return BookDifference(change: String(decoding: JSONText.compact(.record(change.record(with: after))), as: UTF8.self), sheets: new.passed == nil ? nil : sheets, concernsSources: concernsSources)
+        return BookDifference(change: change, to: after, sheets: new.passed == nil ? nil : sheets, concernsSources: concernsSources)
     }
 }
 

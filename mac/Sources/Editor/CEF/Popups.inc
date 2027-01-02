@@ -472,6 +472,8 @@ bool IFSurfaceHandleWheel(NSView *view, NSEvent *event) {
                           event.scrollingDeltaY, event.hasPreciseScrollingDeltas, IFModifiers(event));
 }
 
+void IFSurfaceFinishComposing(NSView *view) { [(IFSurface *)view finishComposing]; }
+
 // --- Test hooks -------------------------------------------------------------
 
 NSString *IFSurfaceDebugState(NSView *view) {

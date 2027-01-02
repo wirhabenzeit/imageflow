@@ -35,7 +35,7 @@ export function createParameterSaves(run: (edit: SheetEdit) => Promise<boolean>)
   return function save({ at, project, sheet, operations, label, also = [] }: {
     at: Place; project: Project; sheet: SpreadState; operations: EditOperation[]; label: string; also?: string[];
   }): Promise<boolean> {
-    const sets = operations.map((operation) => ({ path: fieldPath(operation as unknown as FieldTarget), stored: { value: operation.value } }));
+    const sets = operations.flatMap((operation) => operation.op === 'set_parameter' ? [{ path: fieldPath(operation as FieldTarget), stored: { value: operation.value } }] : []);
     const values = [...new Set([...sets.map(({ path }) => path), ...also])].map((path) => {
       const value = asked.has(path) ? asked.get(path)!.value : storedValue(project, sheet, { ...addressIn(path), page: at.page });
       return { parameter: path, ...(value === undefined ? {} : { value }) };

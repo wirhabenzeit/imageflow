@@ -5,17 +5,17 @@ import type { ProjectFiles } from './project';
 import type { SourceStatus } from './source-locations';
 
 export type ProjectSummary = ProjectFiles & {
-  id: string; folder: string;
-  history?: HistoryState; viewKey?: string;
+  id: string;
+  /** Names the book itself, where `id` is another one after each edit. */
+  viewKey: string;
   /** Of a book the native app edits itself: which state of it this is a drawing of (mac/web/sheet/hostEdits.ts). */
   followed?: { revision: string; order: number };
   // The template's hash as loaded; network approvals hold for one hash (ADR 0006).
   templateHash?: string;
-  // The network origins this book's frames may reach now (ADR 0006).
+  // The network origins this book's frames may reach now (ADR 0006): an open template editor loads again when they change.
   network?: string[];
-  // Thumbnail URL and pixel size per readable photo; Markdown source per readable text.
+  // Thumbnail URL, another one when the picture is, and pixel size per readable photo; Markdown source per readable text.
   photos: Record<string, string>;
-  photoRevisions?: Record<string, string>;
   photoSizes: Record<string, { width: number; height: number }>;
   // The title, caption, credit and alt text a photo's provider reports (ADR 0011), which photos.json overrides field
   // by field: the Inspector shows them as placeholders and offers to revert an override.
@@ -24,12 +24,6 @@ export type ProjectSummary = ProjectFiles & {
   sources?: Record<string, SourceStatus>;
 };
 export type Result<T> = { value: T } | { error: string };
-/**
- * The shared Undo history. `reset` says why it is empty although the book had steps (LOG-089): a sync pull from another
- * Mac (`sync-pull`) or a change made outside ImageFlow (`outside-change`) replaced the book, and the earlier steps,
- * whole snapshots of the book, would have reverted that change too. Shown until the next step.
- */
-export type HistoryState = { undo?: string; redo?: string; reset?: 'sync-pull' | 'outside-change' };
 // `stage` says what a reload the app started is doing, such as rendering previews of imported photos, with its count.
 export type ProjectChange = Result<ProjectSummary> & {
   /** The spreads that are drawn differently, where the native app knows them; all without it. */

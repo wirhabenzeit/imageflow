@@ -15,7 +15,7 @@ extension BookWindowController {
     func connectEditing() {
         connectEmptyBook()
         var book = BookObserver()
-        book.settlePage = { [weak self] in await self?.settlePage {} }
+        book.settlePage = { [weak self] in await self?.settlePage() }
         // Undo is of whatever came last, on any sheet, unless something is open on this one.
         book.willEdit = { [weak self] operations in
             guard let self, BookEditing.origin == nil || BookEditing.origin === self.observation else { return }
@@ -133,27 +133,21 @@ extension BookWindowController {
         return try await settlePage(always: true, before: step)
     }
 
-    /// Ends what the page has open and saves what was typed there. If the page keeps it, says why, which the user has been told.
+    /// Ends what is open at the sheet and saves what was typed there: a caption beside its box, and whatever the page has open. If one of them keeps it, says why, which the user has been told.
     /// `always`: also asks a page that has told of nothing: it may have a moment ago.
     func settlePage(always: Bool = false, before step: () throws -> Void) async rethrows -> String? {
-        var isAsked = false
-        while let page = editorBridge.page, page.isConnected, editorBridge.pageHasEditor || editorBridge.pageHasEdits || always && !isAsked {
-            isAsked = true
-            await withCheckedContinuation { continuation in page.afterActions { continuation.resume() } }
+        var problem: String?
+        if caption.isChanged {
             try step()
-            let hasWork = editorBridge.pageHasEditor || editorBridge.pageHasEdits
-            do {
-                // A page that hangs, or never gets its book, is not to keep a window open that has nothing to lose.
-                _ = try await page.request(PageAsksFinishEditing(), timeout: .seconds(hasWork ? 30 : 3), mustGo: true)
-                return nil
-            } catch let failure as PageFailure where failure.code == .failed || failure.code == .timeout && hasWork {
-                report(failure.message)
-                QuietChecks.beep()
-                return failure.message
-            } catch let failure as PageFailure where failure.code == .timeout { continue } catch { return nil }
+            problem = await caption.finish()
         }
-        return nil
+        if problem == nil { problem = try await editorBridge.livePage?.settle(always: always, before: step)?.message }
+        guard let problem else { return nil }
+        report(problem)
+        QuietChecks.beep()
+        return problem
     }
+    func settlePage() async -> String? { await settlePage {} }
 
     /// Why the book cannot be saved now, in the status bar as long as that is so.
     func show(problem: BookError?, hasUnsavedEdits: Bool) {

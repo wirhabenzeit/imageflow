@@ -50,7 +50,6 @@ public final class EditBarView: NSView {
             host.trailingAnchor.constraint(equalTo: trailingAnchor),
             host.topAnchor.constraint(equalTo: topAnchor),
             host.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(equalToConstant: EditBarContentView.barHeight),
         ])
 
         settings.onCommand = { [weak self] command in
@@ -71,6 +70,25 @@ public final class EditBarView: NSView {
     /// Whether what is typed goes to one of its fields, or to a popover of it.
     public var hasKeys: Bool {
         (window?.firstResponder as? NSView)?.isDescendant(of: self) == true || settings.isMorePresented || settings.cropPanel != nil
+    }
+
+    /// Escape was pressed over a text that is not saved: the answer is the bar's, and so are the keys until it is given. Everything else that is typed meanwhile is for nobody.
+    private var isAsking: Bool { settings.snapshot.asksToDiscard }
+    public override var acceptsFirstResponder: Bool { isAsking }
+    public override func keyDown(with event: NSEvent) {
+        guard isAsking else { return super.keyDown(with: event) }
+        switch (event.keyCode, event.modifierFlags.contains(.command)) {
+        // Return, Enter, Escape, and ⌘⌫.
+        case (36, _), (76, _), (53, _): onAction?(.keep)
+        case (51, true): onAction?(.discard)
+        default: NSSound.beep()
+        }
+    }
+    /// A key with ⌘ comes here first.
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isAsking, window?.firstResponder === self, event.keyCode == 51, event.modifierFlags.contains(.command) else { return super.performKeyEquivalent(with: event) }
+        onAction?(.discard)
+        return true
     }
 
     private func updateHidden() {

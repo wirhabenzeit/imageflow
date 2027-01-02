@@ -155,7 +155,15 @@ function pointAt(node: HTMLElement, index: number, paragraphs = false): [Node, n
 
 type State = { chars: RichChar[]; start: number; end: number };
 
-export function formattedEditing(node: HTMLElement, value: string, changed: () => void, paragraphs = false) {
+/** The marks a formatting command would take away at this selection: what the whole of it has, or the word around the caret (`wordAt`), or else what is typed next there. */
+export function activeMarks(chars: RichChar[], start: number, end: number, next: Marks): Mark[] {
+  const [from, to] = start === end ? wordAt(chars, start) ?? [start, start] : [start, end];
+  const held = chars.slice(from, to).filter(({ ch }) => ch !== PARA && ch !== '\n');
+  return (['bold', 'italic', 'strike'] as const).filter((mark) => held.length ? held.every((char) => char[mark]) : next[mark]);
+}
+
+/** `marked` is told the marks at the caret or of the selection whenever they are others. */
+export function formattedEditing(node: HTMLElement, value: string, changed: () => void, paragraphs = false, marked: (marks: Mark[]) => void = () => {}) {
   const undo: State[] = [];
   const redo: State[] = [];
   let lastEdit = 0;
@@ -210,9 +218,18 @@ export function formattedEditing(node: HTMLElement, value: string, changed: () =
   };
   const marksBefore = (chars: RichChar[], index: number): Marks => pending?.at === index ? pending.marks : index > 0 && chars[index - 1].ch !== PARA ? marksOf(chars[index - 1]) : { ...noMarks };
 
+  let said = '[]';
+  const tellMarks = () => {
+    const { chars, start, end } = selection(), marks = activeMarks(chars, start, end, marksBefore(chars, start));
+    if (JSON.stringify(marks) === said) return;
+    said = JSON.stringify(marks);
+    marked(marks);
+  };
+
   renderRich(node, parseRichValue(value, paragraphs), paragraphs);
   document.addEventListener('selectionchange', () => {
     if (pending && selection().start !== pending.at) pending = undefined;
+    tellMarks();
   });
 
   return {
@@ -233,6 +250,7 @@ export function formattedEditing(node: HTMLElement, value: string, changed: () =
       if (!range) {
         const marks = marksBefore(chars, start);
         pending = { marks: { ...marks, [mark]: !marks[mark] }, at: start };
+        tellMarks();
         return;
       }
       checkpoint('format', true);

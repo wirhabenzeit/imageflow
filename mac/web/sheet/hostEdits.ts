@@ -5,10 +5,10 @@
 // Two ways lead here: the app's changes, one after the other, and its whole books (`projectChanged`),
 // which follow the same edits a moment later or bring what a change cannot (a new picture, another template). `order` counts
 // the states of the book in both, so whatever is not newer than the page is left out.
-import type { HistoryState, ProjectChange, ProjectSummary } from '../../../src/book-summary';
-import type { CaptionRequest, EditOperation } from '../../../src/edit-operations';
+import type { ProjectChange, ProjectSummary } from '../../../src/book-summary';
+import type { CaptionRequest, EditOperation, TypedDraft } from '../../../src/edit-operations';
 import type { PageChannel } from '../../../src/page-channel';
-import type { AppAsks } from '../../../src/page-protocol';
+import type { AppAsks, PageAsks } from '../../../src/page-protocol';
 import type { PageSide, Project, RenderProject, SpreadState } from '../../../src/project';
 
 /** What an edit is meant for: the layout of a sheet (a spread's ID or `cover`) or of one of its pages, a box there with what
@@ -32,9 +32,9 @@ export type HostEdits = {
    *
    * Without an answer it rejects with an error of the channel (`isOutcomeUnknown`). The same object can then be asked `again`: it goes to the app as it
    * went the first time, whatever the page shows by now, and the app does it once. */
-  request(edit: { operations: EditOperation[]; label?: string; expects?: EditBasis }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
+  request(edit: { operations: EditOperation[]; label?: string; expects?: EditBasis; draft?: TypedDraft }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
   /** As `request`, for a caption. */
-  caption(request: CaptionRequest & { label?: string }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
+  caption(request: CaptionRequest & { label?: string; draft?: TypedDraft }, again?: AskedAgain): Promise<{ applied: boolean; label?: string }>;
   /** The listener shows the book, or says that it cannot now: the whole book then comes from the app. */
   onChange(listener: (next: ProjectSummary) => boolean): () => void;
   /** The editor shows this book from now on. */
@@ -45,24 +45,13 @@ export type HostEdits = {
   carrying(item?: { kind: 'photo' | 'text'; source: string; spread: string; page?: PageSide; box: string }): void;
 };
 
-/** `LiveChange.record` of mac/Sources/BookCore, as far as a page can take it in place. */
-type Change = {
-  spreads?: { index: number; id: string; state: SpreadState }[];
-  moved?: { id: string; from: number; to: number };
-  replaced?: { start: number; count: number; ids: string[] };
-  parameters?: { sheet?: string; key: string; value?: unknown }[];
-  /** The cover's new data, or true for a book that has none any more. */
-  cover?: Project['cover'] | true;
-  /** null: the book no longer has it. */
-  fields?: Record<string, unknown>;
-  sources?: object;
-};
+type Change = PageAsks['applyChange']['params']['change'];
 
 /** The project after a change; undefined for a change that needs the whole book. Spreads that did not change keep their
  * identity. */
 export function patchProject(project: Project, change: Change): Project | undefined {
-  if (change.sources || Object.keys(change.fields ?? {}).some((key) => key !== 'title' && key !== 'importMode')) return undefined;
-  const changed = new Map(change.spreads?.map(({ id, state }) => [id, state]));
+  if (change.sources || change.fields?.some(({ key }) => key !== 'title' && key !== 'importMode')) return undefined;
+  const changed = new Map(change.spreads?.map(({ id, state }) => [id, state as SpreadState]));
   let spreads = [...project.spreads];
   if (change.moved) {
     const { id, from, to } = change.moved;
@@ -79,18 +68,17 @@ export function patchProject(project: Project, change: Change): Project | undefi
   }
   for (const { index, id, state } of change.spreads ?? []) {
     if (spreads[index]?.id !== id) return undefined;
-    spreads[index] = state;
+    spreads[index] = state as SpreadState;
   }
   const next: Project = { ...project, spreads };
-  if (change.cover === true) delete next.cover;
-  else if (change.cover) next.cover = change.cover;
-  for (const [key, value] of Object.entries(change.fields ?? {})) {
-    if (value === null) delete (next as Record<string, unknown>)[key];
+  if (change.cover?.state) next.cover = change.cover.state as Project['cover'];
+  else if (change.cover) delete next.cover;
+  for (const { key, value } of change.fields ?? []) {
+    if (value === undefined) delete (next as Record<string, unknown>)[key];
     else (next as Record<string, unknown>)[key] = value;
   }
   // The values of a sheet's parameters are in its data; those of the whole document are only here.
-  for (const { sheet, key, value } of change.parameters ?? []) {
-    if (sheet !== undefined) continue;
+  for (const { key, value } of change.parameters ?? []) {
     if (next.params === project.params) next.params = { ...project.params };
     if (value === undefined) delete next.params[key];
     else next.params[key] = value as Project['params'][string];
@@ -110,24 +98,23 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
 
   // By ID: a book lists its photos in the order they were read, which is another one each time.
   const byId = (entries: object = {}) => Object.entries(entries).sort(([a], [b]) => (a < b ? -1 : 1));
-  const drawnPictures = ({ photos, photoRevisions, photoSizes, texts }: ProjectSummary) => JSON.stringify([photos, photoRevisions, photoSizes, texts].map(byId));
+  const drawnPictures = ({ photos, photoSizes, texts }: ProjectSummary) => JSON.stringify([photos, photoSizes, texts].map(byId));
   const pictures = (summary: ProjectSummary) => drawnPictures(summary) + JSON.stringify(byId(summary.sources));
   const isBehind: HostEdits['isBehind'] = ({ id, followed }) => id === shown?.id || (followed?.order ?? -1) < order;
 
-  channel.answer('applyChange', ({ from, to, order: next, change, undo, redo }) => {
+  channel.answer('applyChange', ({ from, to, order: next, change }) => {
     if (next <= order) return { taken: true };
     if (!shown || from !== revision) return { taken: false };
-    const history: HistoryState = { ...(undo ? { undo } : {}), ...(redo ? { redo } : {}) };
     if (from === to) {
       order = next;
       return { taken: true };
     }
-    const project = patchProject(shown.project, JSON.parse(change) as Change);
+    const project = patchProject(shown.project, change);
     if (!project) return { taken: false };
     patched.set(to, project);
     // The frames ask for the last few only.
     while (patched.size > 16) patched.delete(patched.keys().next().value!);
-    if (!listener?.({ ...shown, id: to, followed: { revision: to, order: next }, project, history })) {
+    if (!listener?.({ ...shown, id: to, followed: { revision: to, order: next }, project })) {
       patched.delete(to);
       return { taken: false };
     }
@@ -157,8 +144,8 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
 
   const edits: HostEdits = {
     request: (edit, again) => ask('requestEdit', edit, again, (basedOn) => {
-      const { operations, label, expects } = edit;
-      return { operationId: nextId(), basedOn, operations, ...(label ? { label } : {}), ...(expects ? { expects } : {}) };
+      const { operations, label, expects, draft } = edit;
+      return { operationId: nextId(), basedOn, operations, ...(label ? { label } : {}), ...(expects ? { expects } : {}), ...(draft ? { draft } : {}) };
     }),
     caption: (edit, again) => ask('saveCaption', edit, again, () => ({ ...edit, operationId: nextId() })),
     onChange(next) { listener = next; return () => { if (listener === next) listener = undefined; }; },

@@ -127,6 +127,13 @@ final class SwiftPanels {
         hold(&form)
         return PanelAnswer(state: form, revision: snapshot.revision)
     }
+    /// The photo in a box, with its caption, and the layout that the box is of; nil if there is no such box.
+    func photo(in place: BoxPlace) async throws -> (form: InspectorForm.SelectedPhoto, layout: String)? {
+        let (book, snapshot) = try await queue.book(), details = await pictures?.details() ?? [:]
+        let form = await Self.inspector(of: place.sheet, place.page, PhotoPlace(page: place.page, box: place.box.text, attached: []), book, snapshot, details, marks, template)
+        guard let form, let photo = form.selectedPhoto, let layout = form.layout else { return nil }
+        return (photo, layout)
+    }
     /// A layout that the page has not drawn yet may have settings that are edited there. Until that is known, a sheet that got such a layout keeps the settings it had, which
     /// nobody can change meanwhile, rather than showing some for a moment only.
     private func hold(_ form: inout InspectorForm) {

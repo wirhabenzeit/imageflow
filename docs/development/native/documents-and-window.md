@@ -164,8 +164,7 @@ The rows, their labels, what may be done to each, the choices of *Change Layout*
 - **Issue dots.** A sheet on which the Book check found an error or a warning has a dot by its pages, in the list and above the sheet on the canvas, and Check This Spread in its menu.
 - **What VoiceOver has of the canvas** is a button for each sheet, which is that of its spread or the cover (`SheetDocumentView.show(_:ids:)`): in another order or beside new sheets it says and selects the same one, and once its sheet is gone it does nothing.
 - **Several spreads** are selected with ⌘-click, ⇧-click, ⇧-arrows and ⌘A, and deleted, duplicated or moved together, each as one step of Undo. The cover is selected alone, and the sheet on show is one of the selection. A sheet chosen on the canvas (a click, its menu, an arrow key) is selected alone, so a command there never takes spreads that only the list shows as selected; the menus say how many they mean.
-  What a selection can do is worked out from the book (`SheetList.selections`, `spreadCommandState` of `src/spread-commands.ts`). A move is the command `move_spreads`, which orders the book as `spreadSelectionOrder` of
-  `src/spread-order.ts` does.
+  What a selection can do is worked out from the book (`SheetList.selections`). A move is the command `move_spreads`, which checks the whole new order at once.
 
 #### The list of sheets
 
@@ -209,7 +208,7 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 
 ### The bars of the window
 
-The toolbar, the status bar and the panels show what `BookChromeState` and their own models have. Nobody asks for them to be drawn again. The owners of the state are observable (`BookChecks`, `BookExports`, `BookJobs`, `DocumentPictures`, `EditorBridge`, `PreviewPipeline`, `DocumentSync`, `BookWorkspace`), and `BookWindowController.followState` has one `Follower` for each part, which works
+The toolbar, the status bar and the panels show what `BookChromeState` and their own models have. Nobody asks for them to be drawn again. The owners of the state are observable (`BookChecks`, `BookExports`, `BookJobs`, `DocumentPictures`, `LivePage`, `PreviewPipeline`, `DocumentSync`, `BookWorkspace`), and `BookWindowController.followState` has one `Follower` for each part, which works
 it out again when something it read has changed. A new part of a bar gets a follower of its own or reads in SwiftUI. What AppKit does not make observable is told where it happens: the zoom (`showZoom`), Undo and Redo (`historyChanged`), a question on the window, a presentation, and the sheets on the canvas (`Follower.again`). A follower only shows: work that has to be done when something begins or ends, such as holding back a synced version, is called there (`BookExports.willBegin`, `onChange`).
 
 A command has one selector and one owner. The menu bar finds the owner through `BookWindowController.supplementalTarget`, the toolbar names it, and its `validateMenuItem` says whether it is offered. Undo and Redo go by `UndoRouting`.
@@ -310,17 +309,18 @@ any more. The edits under way are made all the same.
 A refusal is said once. An edit without an answer stays unresolved in the page (`edits.ts`) until the app has said what became of it; saving, closing, going elsewhere and agents (`WindowForAgents`) wait for that, and the user is offered Try Again, Discard and Cancel
 where the app does not say.
 
-### Menus of the page
+### The menus on a sheet
 
-The page has the entries of its menus and their words, the app shows them: the page asks it with `showMenu` (`web/page-menus.ts`, `web/sheet/boxMenu.ts`, `sheetMenu.ts`, `PageMenu`). Its menus are the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
-passes them on (`spreadCommand`), and the window does what the sidebar does for them. Change Layout goes the same way (`chooseLayout`). What is about the file of a box (choosing or replacing it,
-Edit Text…, Quick Look, Show in Finder, in Assets, in Lightroom Classic or in Photos, Open in Obsidian) the page hands to the app, too (`BookWindowController+Page.swift`). The app itself adds Check This Spread to the menu of a sheet with findings. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
+The menus are the app's. A right click is the page's to understand, as only it knows what is there: it asks with `contextMenu` (the sheet, the page, the box and what is in it, and where). `PageMenu` (`Sources/App/PageMenu.swift`) then makes the menu of a photo or a text from
+`BoxMenu`, and that of a sheet from `SidebarModel`, so it is the one that the sidebar has, with Check This Spread if the check found something there. Both go by the book as it is when the menu opens. Clear, the turns of a photo and the other edits of a box go to the edit queue
+with what the menu said was in the box (`.applyIf`), so a box that was filled meanwhile is not touched; what opens an editor on the page goes back there (`editBarAction`, `openEditor`). Everything about the file of a box (choosing or replacing it,
+Edit Text…, Quick Look, Show in Finder, in Assets, in Lightroom Classic or in Photos, Open in Obsidian) is in `BookWindowController+Page.swift`. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
 
 ### The presentation
 
 View → Presentation (⇧W) shows the book on the whole screen, from the selected sheet on; Present from Beginning (⌥⇧W) starts at the first. `BookPresentation` has a window without a frame over the screen
-of the book's window, and in it a page of its own, `https://editor/presentation`: Electron's (`src/PresentationWindow.tsx`), so keys, clicks, the overview and the zoom are the same. `web/presentation-bridge.ts`
-gives that page the book to read, and nothing with which to change it. The page tells the app the sheet on show and when it wants to end (`presentation`), and hears of a new version of the book (`bookChanged`).
+of the book's window, and in it a page of its own, `https://editor/presentation` (`web/presentation.tsx`), with the keys, clicks, overview and zoom of `src/Presentation.tsx`, which the web viewer shows too. It
+reads the book, and has nothing with which to change it. The page tells the app the sheet on show and when it wants to end (`presentation`), and hears of a new version of the book (`bookChanged`).
 Its surface fills the window (`IFSurfaceFillsWindow`): the page is as wide as the screen, not 1200 points as in the editor.
 
 It is not a full-screen window of macOS, which would take a Space of its own. While it has the keys, the menu bar and the Dock hide, the zoom commands are its own and the item is End Presentation. The window and

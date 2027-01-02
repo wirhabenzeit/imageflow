@@ -4,6 +4,7 @@ import ImageFlowBookCore
 import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowBookPages
+import ImageFlowLiveEditor
 import ImageFlowLocations
 import ImageFlowMacViews
 import ImageFlowPictures
@@ -182,8 +183,12 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private(set) var editorBridge: EditorBridge!
     /// Imports, repairs and changes of the book's assets (`BookWindowController+Assets.swift`, `+Photos` and `+LibraryImport` have what others ask of it).
     lazy var assetOperations = AssetOperationsController(book: self)
-    /// The previews of the sheets and the tiles of the layout picker.
+    /// The previews of the sheets and the tiles of the layout picker (what they have the window do is in `BookWindowController+Previews.swift`).
     private(set) var previews: PreviewPipeline!
+    /// What makes the previews sharp that are zoomed in on.
+    private(set) var details: SheetDetailDrawer!
+    /// The caption of a photo, beside its box.
+    private(set) lazy var caption = CaptionPopover(self)
 
     /// `directory` is the window's own, and goes with it.
     init(engine: EditorEngine, directory: URL, editing: BookEditing) {
@@ -201,11 +206,13 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         chrome = BookChromeState(workspace: workspace)
         super.init(window: bookWindow)
         buildCanvasColumn()
-        previews = PreviewPipeline(host: self, workspace: workspace, engine: engine, editing: editing, bookWindow: bookWindow, canvas: canvas, directory: directory)
+        let makeRenderer = { @MainActor in engine.makePreviewRenderer(window: bookWindow, source: editing.pages) }
+        previews = PreviewPipeline(canvas: self, workspace: workspace, directory: directory, cache: PreviewCache(engine: engine.name), book: { [pages = editing.pages] in pages.server.book($0) }, makeRenderer: makeRenderer)
         editorBridge = EditorBridge(
-            host: self, workspace: workspace, previews: previews, drafts: PageDrafts(directory: directory, isCopy: editing.isCopy), engine: engine, editing: editing, bookWindow: bookWindow,
+            host: self, workspace: workspace, previews: previews, engine: engine, editing: editing, bookWindow: bookWindow,
             canvas: canvas, editBar: editBar, statusBar: statusBar, canvasColumn: canvasColumn, assetStripEdge: assetsPane.edge
         )
+        details = SheetDetailDrawer(workspace: workspace, document: canvas.document, editor: editorBridge, makeRenderer: makeRenderer)
         connectAssetStrip()
         connectEditBar()
         inspector = InspectorController(self)
@@ -260,7 +267,6 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func makeCheck() -> BookCheckController {
         let check = BookCheckController(workspace: workspace, checks: editing.checks, sheets: sidebar.sheets, bookWindow: bookWindow, isReadOnly: editorBridge.isReadOnly)
-        check.onCheck = { [weak self] in self?.jobs.checkByHand(scope: $0) }
         check.goToSheet = { [weak self] in self?.goToSheet($0) }
         check.page = { [weak self] in self?.editorBridge.page }
         check.state.thumbnailPath = { [weak self] in self?.thumbnailPath(forPhoto: $0) }
@@ -270,6 +276,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func connectEditBar() {
         editBar.onAction = { [weak self] in self?.editorBridge.performEditBarAction($0) }
+        editBar.settings.onRecovered = { [weak self] in self?.editorBridge.livePage?.answer($0, isTaken: $1) }
+        editBar.settings.onCaption = { [weak self] in self?.editCaption() }
         editBar.settings.workspace = workspace
         editBar.settings.onChooseFile = { [weak self] types in await self?.chooseFile(of: types) }
         editBar.settings.files = { [weak self] in self?.inspector.files ?? [] }
@@ -475,7 +483,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// A scroll never selects a sheet: a click, the list and the keys do. The live editor stays on its sheet, also out of view.
     private func viewportChanged() {
-        previews.windowChanged()
+        previewsMayGoOn()
         editorBridge.placeBrowser()
         editBar.availableWidth = canvas.frame.width - 24
         showZoom()
@@ -554,7 +562,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     /// `sheets`: nil while nothing is known of what the template declares. Then the window begins without any.
     private func opened(_ sheets: ShownSheets?, draftKey: String) {
-        editorBridge.drafts.load(key: draftKey)
+        editing.drafts.open(key: draftKey)
         editorBridge.coordinator.bookOpened()
         showFirst(sheets)
         showEmptyBook()
@@ -652,6 +660,7 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         trustQuestion.dismiss()
         conversionQuestion.dismiss?()
         previews.end()
+        details.end()
         editorBridge.end()
     }
 
@@ -670,7 +679,8 @@ final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         check.close()
         canvasShows.end()
         assetsDue?.cancel()
-        editorBridge.closePageChannel()
+        caption.close()
+        editorBridge.closePage()
         tearDown()
         editorBridge.closeEditor()
         let sheetIDs = Set(canvas.document.sheets.map(\.id))

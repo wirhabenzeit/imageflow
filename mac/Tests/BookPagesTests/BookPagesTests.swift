@@ -74,7 +74,7 @@ final class BookPagesTests: XCTestCase {
 
         let app = folder.appendingPathComponent("app")
         try FileManager.default.createDirectory(at: app.appendingPathComponent("assets"), withIntermediateDirectories: true)
-        try Data("<!doctype html>".utf8).write(to: app.appendingPathComponent("index.html"))
+        try Data("<!doctype html>".utf8).write(to: app.appendingPathComponent("render.html"))
         try Data("1".utf8).write(to: app.appendingPathComponent("assets/index-1.js"))
         let server = BookPageServer(app: app, files: PagePictureFiles(renditions: try PictureRenditions(folder: folder.appendingPathComponent("renditions"))), store: PageStore(limit: 100, largest: 60, most: 4), origins: origins)
         let book = try PageBook(content, id: given.string("id")!, scope: given.string("scope")!, files: OwnFiles(), origins: server.origins)
@@ -152,7 +152,7 @@ final class BookPagesTests: XCTestCase {
     func testTheDigestOfTheContentIsOfWhatCanBeSeen() throws {
         let content = try open().content
         let digest = try self.digest(of: content) { _ in }
-        XCTAssertEqual(try self.digest(of: content) { ($0.epoch, $0.number, $0.undo) = (4, 9, "Move") }, digest)
+        XCTAssertEqual(try self.digest(of: content) { ($0.epoch, $0.number) = (4, 9) }, digest)
         XCTAssertEqual(try self.digest(of: content) { $0.network.reverse() }, digest)
         XCTAssertNotEqual(try self.digest(of: content) { $0.network.append("https://tiles.example") }, digest)
         XCTAssertNotEqual(try self.digest(of: content) { $0.pictures.removeAll() }, digest)
@@ -221,6 +221,18 @@ final class BookPagesTests: XCTestCase {
         XCTAssertNil(try sheets(["ph-file"], all + [("params", #"{"logo":"ph-file"}"#)]))
     }
 
+    /// The editor is sent what it reads (`ProjectSummary` of src/book-summary.ts), and nothing that only the app decides by: not the history or where the book is.
+    func testTheEditorIsToldOnlyWhatItReads() throws {
+        var content = try open().content
+        func known() throws -> Record { try XCTUnwrap(Value(parsing: PageBook(content, id: "a", scope: "b", files: OwnFiles()).summary).record) }
+        let before = try known()
+        XCTAssertEqual(Set(before.fields.map(\.key)).subtracting(["photoProvided", "templateHash"]),
+                       ["id", "viewKey", "project", "photoIndex", "photos", "photoSizes", "texts", "sources", "looks", "network", "followed"])
+        // By its address alone the page sees that a picture is another one.
+        content.epoch += 1
+        XCTAssertNotEqual(differences(before["photos"], try known()["photos"]), [])
+    }
+
     /// However a book is drawn: in the window, for a check or a proof, with fixtures, and for print.
     func testEveryPageIsToldOfLinkedSourcesAlike() throws {
         let live = try open().content
@@ -273,7 +285,7 @@ final class BookPagesTests: XCTestCase {
         // Mirrored first, then turned: red, on the left before, is at the bottom.
         let turned = try await file(keyed + "turned/90m/photo/ph-file"), thumb = try await file(own + "/thumb/ph-file"), print = try await file(keyed + "proof-photo/ph-file/300"), whole = try await file(own + "/proof-photo/ph-file/5000")
         XCTAssertEqual(try [size(turned), size(thumb), size(print), size(whole)], [[750, 1000], [240, 180], [300, 225], [1000, 750]])
-        for url in ["\(render)/", "\(render)/assets/..%2Findex.html", "\(render)/assets/none.js", "\(render)/render/none/data", own + "/template/..%2Fproject.json", own + "/photo/ph-gone", own + "/photo/ph-file/0",
+        for url in ["\(render)/", "\(render)/assets/..%2Frender.html", "\(render)/assets/none.js", "\(render)/render/none/data", own + "/template/..%2Fproject.json", own + "/photo/ph-gone", own + "/photo/ph-file/0",
                     own + "/turned/45/photo/ph-file", keyed.replacingOccurrences(of: key, with: String(repeating: "0", count: 64)) + "photo/ph-file", keyed + "photo/none"] {
             let answer = try await ask(url)
             XCTAssertEqual(answer.status, 404, url)

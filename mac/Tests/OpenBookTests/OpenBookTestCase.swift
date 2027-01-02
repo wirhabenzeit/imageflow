@@ -14,7 +14,7 @@ class OpenBookTestCase: XCTestCase {
     private(set) var work = URL(fileURLWithPath: "/"), sessions: [BookSession] = [], hosts: [BookEditing] = []
     var folder: URL { work.appendingPathComponent("Book.imageflow", isDirectory: true) }
     private var editor: URL { work.appendingPathComponent("editor", isDirectory: true) }
-    private var builtIn: URL { work.appendingPathComponent("built in", isDirectory: true) }
+    var builtIn: URL { work.appendingPathComponent("built in", isDirectory: true) }
 
     /// The book `lists` of the edit goldens: `empty`, `full`, `pages` and `half` (each two pages), `old` and `dropped`, with the layouts `wide` and `page`, which have the photo box `hero`,
     /// the text box `body` and the photo set `strip`.
@@ -25,11 +25,19 @@ class OpenBookTestCase: XCTestCase {
         let book = try XCTUnwrap(LegacyConversion.files(project: Array(XCTUnwrap(golden.string("savedProject") ?? golden.string("project")).utf8), photos: Array(XCTUnwrap(golden.string("savedPhotos") ?? golden.string("photos")).utf8)))
         try Data(book.project).write(to: folder.appendingPathComponent("project.json"))
         try Data(book.photos).write(to: folder.appendingPathComponent("photos.json"))
-        try Data().write(to: editor.appendingPathComponent("index.html"))
+        try Self.writePages(to: editor)
         try Data("export default {};\n".utf8).write(to: template.appendingPathComponent("index.tsx"))
         for text in ["arrival", "notebook", "return"] { try Data("A text.\n".utf8).write(to: folder.appendingPathComponent("texts/" + text + ".md")) }
         let hash = try XCTUnwrap(TemplateSnapshot(folder: template).templateHash), bundle = TemplateBundle(files: ["template.js": Data("compiled elsewhere".utf8)], urls: [:], pictureScopes: [:], warnings: [])
         try bundle.encoded(templateHash: hash, compiler: "a Mac’s").write(to: builtIn.appendingPathComponent(hash + ".templatebundle"))
+    }
+    /// As mac/web/build.mjs leaves them, without anything in them.
+    static func writePages(to folder: URL) throws {
+        let pages = BuiltPage.allCases.map(\.rawValue)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("assets"), withIntermediateDirectories: true)
+        for page in pages { for file in [page + ".html", "assets/\(page)-1.js"] { try Data().write(to: folder.appendingPathComponent(file)) } }
+        let list = ["pages": Dictionary(uniqueKeysWithValues: pages.map { ($0, ["document": $0 + ".html", "files": ["assets/\($0)-1.js"]] as [String: Any]) })]
+        try JSONSerialization.data(withJSONObject: list).write(to: folder.appendingPathComponent("pages.json"))
     }
     override func tearDown() async throws {
         for host in hosts { host.end() }
@@ -91,12 +99,17 @@ extension BookEditing {
     }
 }
 
-/// A host without a browser: what a page would say of the template is never asked for, as the rules have it already.
+/// A host without a browser. Tests of compiled templates can supply the declarations that a working page would return.
 @MainActor
-private final class NoPages: HiddenPageHost {
+final class NoPages: HiddenPageHost {
+    private let declarations: String?
+    init(declarations: String? = nil) { self.declarations = declarations }
     var printFolder: String?, sites: ReachableSites?
     private let none = HiddenPageReply(failure: "unavailable", message: "There is no browser.")
-    func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply { none }
+    func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply {
+        guard let declarations, request.url.hasSuffix("?view=declarations") else { return none }
+        return HiddenPageReply(value: declarations)
+    }
     func evaluate(_ request: EvaluateHiddenPageRequest) async -> HiddenPageReply { none }
     func print(_ request: PrintHiddenPageRequest) async -> HiddenPageReply { none }
     func close(_ page: String) {}

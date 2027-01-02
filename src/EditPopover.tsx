@@ -3,7 +3,7 @@ import { visibleControls } from './controls';
 import type { TextSource } from './BoxContent';
 import { popoverBar, resolveEditBarAction } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
-import { drawMenu, EditBar, editBarHost, parametersOf, useBarRevision, useNativeBar } from './EditBar';
+import { useBarRevision, useDescribedBar } from './edit-bar-host';
 import { CloseButton, DiscardPrompt } from './EditingBar';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -27,16 +27,14 @@ import type { FinishRef } from './editor-session';
 type Value = Values[string];
 const scopeLabel = { spread: '', cover: '', document: 'Book', element: '', box: '' } as const;
 
-// Edits the selected item in the inspector or, when hidden, at the bottom of the canvas: a node the template marked with `ctx.edit(...)` or
-// `ctx.Text`, or a box or element. For a box, `children` is the platform's part (its photo or text) and `title`
-// names the box. `compact` draws it as a bar in the same place.
-export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, source, children, textFallback, docked = false, compact = false, page, finishRef, waits = false }: {
+// Edits the selected item: a node the template marked with `ctx.edit(...)` or `ctx.Text`, or a box or element. For a box, `children` is the platform's part (its
+// photo) and `title` names the box. It is a panel at the bottom of the canvas, or with `compact` the app's bar: the page then only has the keys.
+export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, source, children, textFallback, compact = false, page, finishRef, waits = false }: {
   page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; host?: HTMLElement | null;
   blocked?: string; edit: (change: Edit, notice?: string, operations?: EditOperations) => void | boolean | Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
   // The host may refuse an edit: what was typed stays, with the popover, until it is accepted.
   waits?: boolean;
-  // One row, as a toolbar like the photo's: a Markdown box's text and settings (EditingBar).
-  docked?: boolean; compact?: boolean; title?: string; children?: ReactNode;
+  compact?: boolean; title?: string; children?: ReactNode;
   // Other things to do with what is edited, after the controls, and a Markdown box's text source, before them.
   actions?: { id: string; label: string; run: () => void }[]; source?: TextSource;
   textFallback?: { parameter: string; text: string; label: string };
@@ -186,8 +184,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   // Focus the selected item's first control without scrolling the book to the floating panel.
   useLayoutEffect(() => {
     if (!host) return;
-    // The native app draws the compact bar; this one is not seen, and only takes the keys.
-    if (compact && editBarHost()) { panel.current?.focus({ preventScroll: true }); return; }
+    if (compact) { panel.current?.focus({ preventScroll: true }); return; }
     (panel.current?.querySelector<HTMLElement>('[data-autofocus]') ??
       panel.current?.querySelector<HTMLElement>('fieldset :is(select, input, textarea, button):not(:disabled)'))?.focus({ preventScroll: true });
   }, [host]);
@@ -242,22 +239,22 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     else if (result.itemId === 'text-source') source?.choose(result.value as string);
     else actions?.find(({ id }) => id === result.itemId)?.run();
   }
-  useNativeBar(compact && host ? bar : undefined, act, leave);
+  useDescribedBar(compact && host ? bar : undefined, act, leave);
   if (!host) return null;
   const [only] = visible;
   const heading: ReactNode = title ?? (visible.length === 1
     ? <>{only.label}{scopeLabel[only.target.scope] && <span className="muted"> · {scopeLabel[only.target.scope]}</span>}</>
     : ownerLabel() ?? 'Edit');
   // One control. What is typed stays in `drafts` until it is applied; `named` writes its name above it.
-  function control({ target, label, description, param, value }: FieldNode, { inline = false, autoFocus, named, send, note }: {
-    inline?: boolean; autoFocus: boolean; named: boolean; send: (value: Value) => void; note?: string;
+  function control({ target, label, description, param, value }: FieldNode, { autoFocus, named, send, note }: {
+    autoFocus: boolean; named: boolean; send: (value: Value) => void; note?: string;
   }) {
     const path = fieldPath(target);
-    return <div className={inline ? 'ep-field compact-field' : 'ep-field'} title={inline ? label : undefined} key={path}>
+    return <div className="ep-field" key={path}>
       {named && <span className="ep-label">{label}
         {scopeLabel[target.scope] && <span className="muted"> · {scopeLabel[target.scope]}</span>}</span>}
       <ParamControl param={label === param.label ? param : { ...param, label }} value={value}
-        draft={drafts[path]} autoFocus={autoFocus} compact={inline} commitOnBlur
+        draft={drafts[path]} autoFocus={autoFocus} commitOnBlur
         setDraft={(next) => {
           if (param.type === 'string' || param.type === 'number' || param.type === 'integer') typed.current.add(path);
           // Typing on answers the question: keep editing.
@@ -270,9 +267,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       {note && <small className="field-description">{note}</small>}
     </div>;
   }
-  const typing = (paths: string[]) => pendingTyping().some(({ path }) => paths.includes(path));
-  const asked = asking && <DiscardPrompt inline={!compact} subject={asking.subject} keep={keepEditing} discard={close} />;
-  // What the panel and the bar do with events: keys, and nothing reaching the canvas below.
+  // What the panel does with events: keys, and nothing reaching the canvas below.
   const contain = {
     onKeyDown: keys, onPointerDown: (event: React.PointerEvent) => { event.stopPropagation(); resume(event.target); }, onFocus: (event: React.FocusEvent) => resume(event.target),
     onClick: (event: React.MouseEvent) => event.stopPropagation(), onDoubleClick: (event: React.MouseEvent) => event.stopPropagation(),
@@ -281,16 +276,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     onDragLeave: (event: React.DragEvent) => event.stopPropagation(),
     onDrop: (event: React.DragEvent) => { event.preventDefault(); event.stopPropagation(); },
   };
-  const place = docked ? 'inspector selection-editor edit-popover' : 'item-controls edit-popover';
-
-  if (compact) {
-    const first = bar.groups.flatMap(({ items }) => parametersOf(items))[0]?.id;
-    return createPortal(<EditBar ref={panel} className={place + ' editing-bar edit-popover-compact'} bar={bar} onAction={act} tabIndex={-1} {...contain}
-      surfaces={{ done: asked }} typing={(items) => typing(parametersOf(items).map(({ field }) => fieldPath(field.target)))}
-      // The control shows the saved value and its draft apart.
-      parameter={(item, send, note) => control({ ...item.field, value: fields.get(fieldPath(item.field.target))?.value ?? item.field.value },
-        { inline: item.presentation === 'inline', autoFocus: item.id === first, named: item.label !== undefined, send, note: note?.label })} />, host);
-  }
+  // The bar is the app's. The keys of the page are still the editor's: Escape, Return and Tab.
+  if (compact) return createPortal(<div ref={panel} className="bar-keys" tabIndex={-1} role="group" aria-label={bar.label} onKeyDown={keys} />, host);
 
   let index = 0;
   const render = (items: readonly InspectorNode[]): ReactNode => items.map((item, i) => {
@@ -303,24 +290,22 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     }
     const path = fieldPath(item.target);
     return control(item, {
-      autoFocus: index++ === 0, named: (visible.length > 1 || (docked && !!title)) && item.param.type !== 'boolean',
+      autoFocus: index++ === 0, named: visible.length > 1 && item.param.type !== 'boolean',
       send: (next) => apply({ [path]: next }),
       note: textFallback?.parameter !== path ? undefined
         : (String(drafts[path] ?? item.value).trim() ? 'Leave empty to use ' : 'Using ') + textFallback.label + ': ' + textFallback.text,
     });
   });
-  return createPortal(<div ref={panel} className={place} role="dialog" aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined} {...contain}>
+  return createPortal(<div ref={panel} className="item-controls edit-popover" role="dialog" aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined} {...contain}>
     <div className="ep-head">
       <span>{heading}</span>
-      {docked ? <button type="button" className="primary" onClick={finish}>{title ? 'Done' : 'Close'}</button> : <CloseButton close={finish} />}
+      <CloseButton close={finish} />
     </div>
-    {docked && blocked && <p role="status">{blocked}</p>}
     <fieldset disabled={!!blocked}>
-      {source && drawMenu(source.menu)}
       {children}
       {render(shown)}
     </fieldset>
-    {asked}
+    {asking && <DiscardPrompt subject={asking.subject} keep={keepEditing} discard={close} />}
     {!!actions?.length && !blocked && <div className="ep-actions">{actions.map(({ id, label, run }) => <button key={id} type="button" onClick={run}>{label}</button>)}</div>}
   </div>, host);
 }

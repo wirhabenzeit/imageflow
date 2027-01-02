@@ -34,7 +34,9 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
     }
     private func shown(_ book: BookWindowController) async throws -> Show {
         try await wait(for: "the presentation") { book.bookPresentation?.page.isConnected == true }
-        return Show(book: book, presentation: try XCTUnwrap(book.bookPresentation))
+        let show = Show(book: book, presentation: try XCTUnwrap(book.bookPresentation))
+        try await wait(for: "its frame") { await show.evaluate("document.querySelector('iframe')?.getAttribute('sandbox')") == "allow-scripts allow-same-origin" }
+        return show
     }
     /// Waits until this sheet is on show and drawn, and the page says its place in the book.
     private func wait(for sheet: String, at index: Int, of count: Int, in show: Show, file: StaticString = #filePath, line: UInt = #line) async throws {

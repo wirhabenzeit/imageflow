@@ -75,7 +75,13 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         sync.start()
         // The status bars of the windows read it.
         agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
-        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, recents: recents))
+        let (work, areCopies) = (options.work, launch.copies != nil), support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let drafts = { @MainActor in
+            // A copy that goes with the app keeps its backups beside itself.
+            let own = work.appendingPathComponent("documents", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+            return BookDrafts(folder: InlineDraftStore.folder(environment: CheckMode.environment, work: own, support: support, bundleIdentifier: Bundle.main.bundleIdentifier, inPlace: !areCopies))
+        }
+        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: areCopies, pictures: pictures, sync: sync, recents: recents, drafts: drafts))
         controller.listsInSystem = BookDocumentController.isOfUser(launch, isCheck: BookJobs.automated, iCloud: CloudKitEntitlements.ofThisProcess()?.environment)
         controller.onShow = { [weak self] in self?.welcome.close() }
         RecentsMenu.shared.recents = recents

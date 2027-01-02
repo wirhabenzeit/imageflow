@@ -211,6 +211,21 @@ public final class WebSheetView: NSView {
     public override func bitmapImageRepForCachingDisplay(in rect: NSRect) -> NSBitmapImageRep? { nil }
 }
 
+extension WebSheetView: EditorPageView {
+    /// The web view is the input method's client itself. It does not say whether a word is under way (it answers that only to AppKit, and later), and does nothing without one.
+    public func finishComposing() {
+        (page.web as? any NSTextInputClient)?.unmarkText()
+        page.web.inputContext?.discardMarkedText()
+    }
+    public func picture(of rect: CGRect) async throws -> Data {
+        guard abs(rect.minX) <= 1, abs(rect.minY) <= 1, abs(rect.width - bounds.width) <= 1, abs(rect.height - bounds.height) <= slack else {
+            throw EditorError("The live sheet does not fill the editor view.")
+        }
+        // As large as the embedded Chromium's.
+        return try await page.picture(width: Int(bounds.width * min(max(density, 2), 3)))
+    }
+}
+
 /// Only to be seen: what is under it gets the clicks.
 private final class CoverView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

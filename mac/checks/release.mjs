@@ -21,7 +21,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { buildNumber, bundleId, copyright, helperId, helperSuffixes, iconFiles, identity, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
 import { throwawayKey, updatePublicKey } from '../update-key.mjs';
-import { developmentDocuments, entitlementFile, expectedEntitlements, printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
+import { developmentDocuments, entitlementFile, expectedEntitlements, printReport, releaseApp, signApp, verifyApp, webFiles } from '../sign.mjs';
 import { builtWith, pinned } from '../../scripts/select-xcode.mjs';
 import { withApp } from './document-app.mjs';
 
@@ -95,9 +95,9 @@ async function inspect(app, key) {
   assert.ok(words.includes(feed), 'The program does not have the address of its updates');
   if (!signed) assert.ok(!execFileSync('strings', ['-a', development], { encoding: 'utf8', maxBuffer: 1 << 29 }).includes('imageflow.uk/updates'), 'A development build has the address of the real updates');
   // The page of the sheet has no handle for checks either (mac/web/sheet/testHook.ts), and a development build has it, so the search is for the right name.
-  const hook = '__imageflowSheetTest', page = (bundle) => readFile(join(bundle, 'Contents/Resources/editor/sheet-editor.js'), 'utf8');
-  assert.ok(!(await page(app)).includes(hook), 'The page of the sheet has “' + hook + '”');
-  if (!signed) assert.ok((await page(resolve('.build/mac/ImageFlow.app'))).includes(hook), 'The page of a development build does not have “' + hook + '”');
+  const hook = '__imageflowSheetTest', page = async (bundle) => (await Promise.all((await webFiles(bundle)).map((name) => readFile(join(bundle, name), 'utf8')))).join('\n');
+  assert.ok(!(await page(app)).includes(hook), 'The pages have “' + hook + '”');
+  if (!signed) assert.ok((await page(resolve('.build/mac/ImageFlow.app'))).includes(hook), 'The pages of a development build do not have “' + hook + '”');
   // A crash report names a program by its UUID, and is read with the debug information that has the same one. The job that signs a release checks only the app.
   if (!signed) {
     const uuids = (path) => [...execFileSync('xcrun', ['dwarfdump', '--uuid', path], { encoding: 'utf8' }).matchAll(/^UUID: (\S+ \S+)/gm)].map((match) => match[1]);

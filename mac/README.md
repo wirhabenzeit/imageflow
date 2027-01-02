@@ -1,7 +1,7 @@
 # Native Mac app
 
 ImageFlow for the Mac. AppKit owns the window, the book canvas, the thumbnail sidebar and every gesture, and Swift owns the book. The sheet that is edited is a small React page
-(`web/sheet-editor.tsx`) in an embedded browser, placed over the selected sheet. Books are documents of the app, which needs no Node for them.
+(`web/editor.tsx`) in an embedded browser, placed over the selected sheet. Books are documents of the app, which needs no Node for them.
 
 This page says how to build, run and test the app. How it works is in [How the native app works](../docs/development/native/index.md):
 

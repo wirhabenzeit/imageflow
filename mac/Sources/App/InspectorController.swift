@@ -4,6 +4,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowMacViews
+import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowUI
 
@@ -42,6 +43,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private var selectedPhotoState: InspectorForm?
     /// Whether the selected-photo section is active (a crop editor is open on the canvas).
     var selectionActive: Bool { photoSelection != nil }
+    /// The box of the photo that is selected on the sheet.
+    var selectedBox: BoxPlace? { photoSelection.map { BoxPlace(ExactString($0.box), of: ExactString($0.spread), page: $0.page) } }
 
     private enum Change {
         case layout(definition: String)
@@ -86,7 +89,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         sections.contents.onRemove = { [weak self] photo, set in self?.remove(photo, from: set) }
         sections.parameters.onReset = { [weak self] in self?.reset($0) }
         sections.parameters.onApplyToBothPages = { [weak self] in self?.applyToBothPages($0, $1, $2, isEntered: $3) }
-        sections.photo.onOpenCaption = { [weak book] in book?.editorBridge.performEditBarAction(.caption) }
+        sections.photo.onOpenCaption = { [weak book] in book?.editCaption() }
         sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
 

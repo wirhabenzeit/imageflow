@@ -241,27 +241,3 @@ public final class SheetImageCache {
         return isExchanged ? image.flatMap(exchangingHalves) : image
     }
 }
-
-/// Which write of each preview file came last, and who made it. The pages of a preview pass and a capture of the live sheet write at the same time, each
-/// another sheet mostly: what one of them does is noted for its own file and says nothing of the others.
-public struct PreviewWrites {
-    public enum Source: Sendable { case pass, capture }
-    public struct Token: Equatable, Sendable {
-        public let file: URL
-        fileprivate let number: Int
-    }
-    private var latest: [URL: (number: Int, source: Source)] = [:]
-
-    public init() {}
-
-    /// Claims the next write of `file`: every one before it is out of date from now on.
-    public mutating func begin(_ file: URL, by source: Source) -> Token {
-        let number = (latest[file]?.number ?? 0) + 1
-        latest[file] = (number, source)
-        return Token(file: file, number: number)
-    }
-
-    public func isLatest(_ token: Token) -> Bool { latest[token.file]?.number == token.number }
-    /// Whether the last write of `file` was of a capture.
-    public func isCaptured(_ file: URL) -> Bool { latest[file]?.source == .capture }
-}

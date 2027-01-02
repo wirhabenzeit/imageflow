@@ -10,7 +10,6 @@ import type { EditQueue } from './edits';
 import type { BookFacts } from './facts';
 import { hasSheet } from './facts';
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long the change that brings a new sheet may take to reach the page. */
 const arrivingMs = 15_000;
 
@@ -101,13 +100,9 @@ export function createSheetLifecycle(view: () => LifecycleView, queue: Pick<Edit
     // An editor still open saves and closes before the sheet it is on goes. One that cannot save keeps its sheet.
     await finish();
     // The sheet may be one the change that selects it has not brought the page yet, a copy just made say.
-    for (const end = Date.now() + arrivingMs; ;) {
-      if (hasSheet(view().facts, spread)) break;
-      if (Date.now() > end) {
-        throw Object.assign(new Error('Spread ' + JSON.stringify(spread) + ' does not exist in the open book.'), { code: 'invalid' });
-      }
-      await sleep(100);
-    }
+    await waitFor(() => hasSheet(view().facts, spread), arrivingMs, 'the sheet').catch(() => {
+      throw Object.assign(new Error('Spread ' + JSON.stringify(spread) + ' does not exist in the open book.'), { code: 'invalid' });
+    });
     if (spread === coverInstance) await waitFor(() => !!view().facts.coverGeometry, 30_000, 'the cover to be ready');
     // It says so at once instead of waiting for a sheet that does not come.
     const { held, ready } = view();
@@ -128,7 +123,7 @@ export function createSheetLifecycle(view: () => LifecycleView, queue: Pick<Edit
   }
 
   return {
-    settle,
+    settle, waitFor,
     finishEditing: finish,
     /** Shows a sheet, by its spread, once the page has the book with it; resolves when the sheet can be edited. */
     openSheet(spread: string, page?: PageSide) {

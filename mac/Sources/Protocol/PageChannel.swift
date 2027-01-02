@@ -2,14 +2,14 @@ import Foundation
 import ImageFlowBookCore
 
 /// One request's parameters; the generated types (src/page-protocol.ts) say what it is called and what answers it.
-public protocol PageMessageRequest: Codable, Equatable, Sendable {
+public protocol PageMessageRequest: Equatable, Sendable {
     associatedtype Reply: Codable, Equatable, Sendable
     static var operation: String { get }
 }
 /// What the app asks of the page.
-public protocol PageAsk: PageMessageRequest {}
-/// What the page asks of the app.
-public protocol AppAsk: PageMessageRequest {}
+public protocol PageAsk: PageMessageRequest, Codable {}
+/// What the page asks of the app, which only reads it.
+public protocol AppAsk: PageMessageRequest, Decodable {}
 
 /// A kind of event: the present state of something, which a newer one replaces.
 public protocol PageMessageEvent {

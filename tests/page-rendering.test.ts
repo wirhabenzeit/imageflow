@@ -6,7 +6,6 @@ import { mm, pageSequence, printFormat, resolveFormat, spanAllowedAt } from '../
 import { boundGeometry } from '../src/geometry';
 import { readEdit, resolveEditPath, writeEdit } from '../src/editing';
 import { changedValues, editingContext, queuedEditorSave } from '../src/editor-session';
-import { saveInlineText } from '../src/inline-text';
 import { editorLayoutTarget, familyProblems, layoutFootprint } from '../src/layouts';
 import { projectSchema, scopeSpread } from '../src/project';
 import type { RenderProject, SpreadState } from '../src/project';
@@ -86,17 +85,12 @@ test('text flow keys identical box IDs by page and orders the left page first', 
   assert.equal(positions['s:right:story'].partCount, 2);
 });
 
-test('page text saves and element editor saves change only the selected state and reject stale drafts', () => {
+test('element editor saves change only the selected state and reject stale drafts', () => {
   const project = book().project;
   const before = structuredClone(project.spreads[0]);
   const info = templateInfo(template);
   const field = resolveEditPath(info, 'page', 'heading', 'right')!;
   assert.equal(readEdit(project, project.spreads[0], field), 'Right');
-  assert.equal(saveInlineText(project, info, 's', 'page', field, 'Right', 'Edited'), false, 'custom editor owns heading');
-  const textInfo = structuredClone(info);
-  delete textInfo.spreads.page.elements.grid.editor!.spread;
-  assert.equal(saveInlineText(project, textInfo, 's', 'page', field, 'Right', 'Edited'), true);
-  assert.equal(saveInlineText(project, info, 's', 'page', field, 'Right', 'Stale'), false);
   writeEdit(project, 's', field, 'Updated');
   const target = { kind: 'element' as const, spread: 's', element: 'grid', page: 'right' as const };
   const state = { spread: project.spreads[0], params: project.params };
@@ -110,7 +104,6 @@ test('page text saves and element editor saves change only the selected state an
   assert.deepEqual(project.spreads[0].params, before.params);
   delete project.spreads[0].split;
   assert.equal(queuedEditorSave(info, project, target, editingContext(info, state, target), draft), false, 'a merged page is no longer an editor target');
-  assert.equal(saveInlineText(project, textInfo, 's', 'page', field, 'Custom', 'Hidden edit'), false);
 });
 
 test('a split sheet draws its pages even if its remembered spread layout was removed', () => {

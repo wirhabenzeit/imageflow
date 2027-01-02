@@ -95,6 +95,14 @@
       "parallelizable" : true,
       "target" : {
         "containerPath" : "container:",
+        "identifier" : "LiveEditorTests",
+        "name" : "LiveEditorTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:",
         "identifier" : "BookPagesTests",
         "name" : "BookPagesTests"
       }

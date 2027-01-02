@@ -1,5 +1,5 @@
 extension LiveBook {
-    /// The switch of a box that the first caption of its photo turns on (`captionEdit` of src/CaptionField.tsx): a switch that is off prints nothing, and one the user
+    /// The switch of a box that the first caption of its photo turns on: a switch that is off prints nothing, and one the user
     /// turned off is left alone by a caption that only changes. nil where the box does not hold the photo in this layout, has no such switch (`shows: 'caption'`), or has
     /// it on. An item of a photo set has the switch its set declares.
     public func captionSwitch(of box: ExactString, holding photo: ExactString, on id: ExactString, page: PageSide?, layout: ExactString) -> ParameterAddress? {

@@ -9,9 +9,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { compactParameter, splitCompact } from '../src/compact-controls';
 import { visibleControls } from '../src/controls';
 import type { TemplateInfo } from '../src/template-info';
-import { cropBar, editBarActionSchema, editBarSchema, editBarSignature, elementBar, popoverBar, resolveEditBarAction, settingsRow, textBar, textSourceMenu } from '../src/edit-bar';
+import { editBarActionSchema, editBarSchema, editBarSignature, elementBar, popoverBar, resolveEditBarAction, textSourceMenu } from '../src/edit-bar';
 import type { EditBar, EditBarAction, EditBarItem, EditBarParameter } from '../src/edit-bar';
-import { CompactRow } from '../src/Fields';
 import { fieldPath, fieldsOf, inspectorModel } from '../src/inspector-model';
 import type { FieldNode, InspectorNode } from '../src/inspector-model';
 import { p } from '../src/parameters';
@@ -55,143 +54,21 @@ const roundTrips = (bar: EditBar) => {
   assert.deepEqual(editBarSchema.parse(copy), bar);
 };
 
-const crop = {
-  box: 'hero', label: 'Main photo', revision: 3, zoom: 2, maxZoom: 20, photoActions: true, assigned: true, cropValues: true, canTurn: true, caption: { open: false },
-};
+/** A row of settings, as the popover's bar has it. */
+const settingsRow = (nodes: readonly InspectorNode[]): EditBarItem[] => popoverBar({ id: 'x', revision: 0, nodes }).groups.find(({ id }) => id === 'settings')?.items ?? [];
 
-test('the crop bar shows the zoom controls, Reset Crop, the photo actions, the settings, Caption… and Done, in that order', () => {
-  const bar = cropBar({ ...crop, ppi: { value: 299.6, quality: '' }, settings: [{ id: 'box', nodes: compactSix.slice(0, 2) }] });
-  assert.deepEqual(bar.owner, { kind: 'crop', id: 'hero' });
-  assert.equal(bar.revision, 3);
-  assert.deepEqual([bar.label, bar.hint], ['Edit Main photo', undefined]);
-  assert.deepEqual(shape(bar), [
-    ['zoom', ['zoom-out', 'zoom', 'zoom-in', 'zoom-value', 'ppi']], ['crop', ['reset-crop']], ['photo', ['photo-actions']],
-    ['settings:box', ['param:boxes.hero.a', 'param:boxes.hero.b']], ['caption', ['caption']], ['done', ['done']],
-  ]);
-  const slider = item(bar, 'zoom');
-  assert.deepEqual(slider.kind === 'slider' && [slider.value, slider.min, slider.max, slider.step], [Math.log(2), 0, Math.log(20), 0.01]);
-  assert.equal((item(bar, 'zoom-value') as { label: string }).label, '2.0×');
-  assert.equal((item(bar, 'ppi') as { label: string }).label, '300 ppi');
-  assert.equal((item(bar, 'zoom-out') as { hint?: string }).hint, 'Zoom Out (−)');
-  assert.deepEqual((item(bar, 'done') as { shortcut?: object }).shortcut, { key: 'Enter' });
-  assert.ok(bar.groups.flatMap(({ items }) => items).every(({ id }) => on(bar, id)));
-  const menu = item(bar, 'photo-actions');
-  assert.deepEqual(menu.kind === 'menu' && menu.options.map(({ id, enabled }) => [id, enabled]), [
-    ['replace-photo', true], ['remove-photo', true], ['crop-values', true],
-    ['rotate-left', true], ['rotate-right', true], ['flip-horizontal', true], ['flip-vertical', true],
-  ]);
-  assert.equal(menu.kind === 'menu' && menu.options.find(({ id }) => id === 'rotate-left')?.separatorBefore, true);
-  assert.deepEqual(menu.kind === 'menu' && menu.options.flatMap(({ id, shortcut }) => shortcut ? [[id, shortcut]] : []),
-    [['remove-photo', { key: 'Backspace' }], ['rotate-left', { key: '[' }], ['rotate-right', { key: ']' }]]);
-  roundTrips(bar);
-});
-
-test('the crop bar of a box without a photo cannot remove or turn one, and drops what needs a photo', () => {
-  const bar = cropBar({ ...crop, assigned: false, caption: undefined });
-  assert.deepEqual(bar.groups.map(({ id }) => id), ['zoom', 'crop', 'photo', 'done']);
-  const menu = item(bar, 'photo-actions');
-  assert.deepEqual(menu.kind === 'menu' && menu.options.map(({ id, enabled }) => [id, enabled]), [['replace-photo', true], ['remove-photo', false]]);
-  // A photo that cannot be turned or shown as numbers has neither entry.
-  const plain = item(cropBar({ ...crop, cropValues: false, canTurn: false }), 'photo-actions');
-  assert.deepEqual(plain.kind === 'menu' && plain.options.map(({ id }) => id), ['replace-photo', 'remove-photo']);
-  // Without saved state for the box, there is no photo menu at all.
-  assert.deepEqual(cropBar({ ...crop, photoActions: false, assigned: false }).groups.map(({ id }) => id), ['zoom', 'crop', 'caption', 'done']);
-  roundTrips(bar);
-});
-
-test('Caption… is a toggle that is on while its panel is open', () => {
-  for (const open of [false, true]) {
-    const bar = cropBar({ ...crop, caption: { open } });
-    const caption = item(bar, 'caption');
-    assert.deepEqual(caption.kind === 'toggle' && [caption.label, caption.active], ['Caption…', open]);
-    const pressed = resolveEditBarAction(bar, { owner: bar.owner, revision: bar.revision, itemId: 'caption' });
-    assert.equal(pressed.ok && 'itemId' in pressed && pressed.value, !open);
-    roundTrips(bar);
-  }
-});
-
-test('the crop bar rates the print resolution and keeps the zoom label to one decimal', () => {
-  const rated = (quality: '' | 'fair' | 'low') => item(cropBar({ ...crop, zoom: 1.04, ppi: { value: 120, quality, resolution: { min: 150, target: 300 } } }), 'ppi');
-  assert.equal(rated('').kind === 'label' && (rated('') as { tone?: string }).tone, undefined);
-  assert.equal((rated('fair') as { tone?: string }).tone, 'warning');
-  assert.equal((rated('low') as { tone?: string }).tone, 'error');
-  assert.equal((rated('low') as { hint?: string }).hint, 'Print resolution · minimum 150 ppi, target 300 ppi');
-  assert.equal((item(cropBar({ ...crop, zoom: 1.04 }), 'zoom-value') as { label: string }).label, '1.0×');
-  // No resolution known: the bar shows no ppi at all.
-  assert.ok(!ids(cropBar(crop)).includes('ppi'));
-});
-
-test('the crop bar shows the first four settings that fit a row and the rest under More settings, once per row', () => {
-  const bar = cropBar({ ...crop, settings: [{ id: 'box', nodes: [...compactSix, color('tint')] }, { id: 'marked', nodes: [number('gap')] }] });
-  const [box, marked] = bar.groups.filter(({ id }) => id.startsWith('settings:'));
-  assert.deepEqual(box.items.map(({ id }) => id), ['param:boxes.hero.a', 'param:boxes.hero.b', 'param:boxes.hero.c', 'param:boxes.hero.d', 'more-settings:box']);
-  const more = box.items.at(-1)!;
-  assert.deepEqual(more.kind === 'flyout' && more.items.map(({ id }) => id), ['param:boxes.hero.e', 'param:boxes.hero.f', 'param:boxes.hero.tint']);
-  assert.deepEqual(marked.items.map(({ id }) => id), ['param:boxes.hero.gap']);
-  // Docked in the Inspector, the bar holds none of them.
-  assert.deepEqual(cropBar({ ...crop }).groups.map(({ id }) => id), ['zoom', 'crop', 'photo', 'caption', 'done']);
-  roundTrips(bar);
-});
-
-test('a row\'s own controls are inline and unnamed, and the ones under More settings full, each named unless it names itself', () => {
-  const bar = cropBar({ ...crop, settings: [{ id: 'box', nodes: [number('gap'), ...compactSix.slice(0, 4), color('tint'), list('rows')] }] });
-  assert.deepEqual(drawn(bar, 'gap'), ['inline', undefined, undefined]);
-  assert.deepEqual(drawn(bar, 'a'), ['inline', undefined, undefined]);
-  // A switch carries its own name; the crop bar writes a name above everything else, lone or not.
-  assert.deepEqual(drawn(bar, 'd'), ['full', undefined, undefined]);
-  assert.deepEqual(drawn(bar, 'tint'), ['full', 'tint', undefined]);
-  assert.deepEqual(drawn(bar, 'rows'), ['full', 'rows', undefined]);
-  assert.deepEqual(drawn(cropBar({ ...crop, settings: [{ id: 'box', nodes: [color('tint')] }] }), 'tint'), ['full', 'tint', undefined]);
-  roundTrips(bar);
-});
-
-test('a bar that shows one parameter twice numbers the later ids, within a row, across rows and in groups', () => {
+test('a bar that shows one parameter twice numbers the later ids, in a row and in groups', () => {
   const group: InspectorNode = { kind: 'group', label: 'Margins', children: [color('tint')] };
-  const bar = cropBar({ ...crop, settings: [{ id: 'box', nodes: [flag('a'), flag('a'), group] }, { id: 'marked', nodes: [flag('a'), group] }] });
-  const [box, marked] = bar.groups.filter(({ id }) => id.startsWith('settings:'));
-  assert.deepEqual(deep(box.items).map(({ id }) => id), ['param:boxes.hero.a', 'param:boxes.hero.a#2', 'more-settings:box', 'group:0:Margins', 'param:boxes.hero.tint']);
-  assert.deepEqual(deep(marked.items).map(({ id }) => id), ['param:boxes.hero.a#3', 'more-settings:marked', 'group:0:Margins#2', 'param:boxes.hero.tint#2']);
+  const bar = popoverBar({ id: 'x', revision: 1, nodes: [flag('a'), flag('a'), group, group] });
+  assert.deepEqual(deep(bar.groups[0].items).map(({ id }) => id), ['param:boxes.hero.a', 'param:boxes.hero.a#2', 'more-settings:settings',
+    'group:0:Margins', 'param:boxes.hero.tint', 'group:1:Margins', 'param:boxes.hero.tint#2']);
   roundTrips(bar);
-  assert.deepEqual(settingsRow('row', [flag('a'), flag('a')]).map(({ id }) => id), ['param:boxes.hero.a', 'param:boxes.hero.a#2']);
   // A numbered control still writes the same field.
-  const second = resolveEditBarAction(bar, { owner: bar.owner, revision: bar.revision, itemId: 'param:boxes.hero.a#3', value: true });
+  const second = resolveEditBarAction(bar, { owner: bar.owner, revision: bar.revision, itemId: 'param:boxes.hero.a#2', value: true });
   assert.equal(second.ok && 'target' in second && second.target.key, 'a');
 });
 
-const text = {
-  field: 'heading', label: 'Heading', revision: 1, formatting: true, ready: true, blocked: false, stale: false, finishing: false, flushing: false, saveKey: '↩' as const,
-};
-const marks = ['bold', 'italic', 'strike'];
-
-test('the text bar shows the title, the buttons of inline Markdown, Discard and Done', () => {
-  const bar = textBar(text);
-  assert.deepEqual(bar.owner, { kind: 'text', id: 'heading' });
-  assert.equal(bar.label, 'Edit Heading');
-  assert.deepEqual(shape(bar), [['title', ['title']], ['format', marks], ['actions', ['discard', 'done']]]);
-  // A mark applies to the selection: a button, with no pressed state.
-  assert.deepEqual(marks.map((id) => { const mark = item(bar, id); return mark.kind === 'button' && mark.enabled && !('active' in mark); }), [true, true, true]);
-  assert.deepEqual(marks.map((id) => (item(bar, id) as { hint?: string }).hint), ['Bold (⌘B)', 'Italic (⌘I)', 'Strikethrough (⇧⌘X)']);
-  assert.deepEqual(marks.map((id) => (item(bar, id) as { shortcut?: object }).shortcut),
-    [{ key: 'b', modifiers: ['meta'] }, { key: 'i', modifiers: ['meta'] }, { key: 'x', modifiers: ['shift', 'meta'] }]);
-  assert.deepEqual((item(bar, 'done') as { shortcut?: object }).shortcut, { key: 'Enter' });
-  roundTrips(bar);
-});
-
-test('the text bar has no marks for plain text, turns them off while they cannot apply, and waits on a save', () => {
-  assert.deepEqual(textBar({ ...text, formatting: false }).groups.map(({ id }) => id), ['title', 'actions']);
-  const enabled = (state: Partial<Parameters<typeof textBar>[0]>) => { const bar = textBar({ ...text, ...state }); return [...marks, 'discard', 'done'].map((id) => on(bar, id)); };
-  for (const state of [{ ready: false }, { blocked: true }, { stale: true }]) assert.deepEqual(enabled(state), [false, false, false, true, true]);
-  // While it saves, nothing is left to press.
-  assert.deepEqual(enabled({ finishing: true }), [false, false, false, false, false]);
-  assert.deepEqual(enabled({ flushing: true }), [true, true, true, true, false]);
-  assert.deepEqual((item(textBar({ ...text, saveKey: '⌘↩' }), 'done') as { shortcut?: object }).shortcut, { key: 'Enter', modifiers: ['meta'] });
-  // A caption's bar says where else it is placed.
-  const caption = textBar({ ...text, elsewhere: 'Also in 2 other places' });
-  assert.deepEqual(caption.groups[0].items.map(({ id }) => id), ['title', 'elsewhere']);
-  assert.equal((item(caption, 'title') as { tone?: string }).tone, 'title');
-});
-
-const element = { element: 'route', subject: 'Route', revision: 7, inspectorHosted: false, disabled: false, flushing: false };
+const element = { element: 'route', subject: 'Route', revision: 7, disabled: false, flushing: false };
 
 test('the element bar shows its title, every control it has (not four), and Done', () => {
   for (const count of [0, 3, 6]) {
@@ -205,10 +82,9 @@ test('the element bar shows its title, every control it has (not four), and Done
   }
 });
 
-test('the element bar keeps only the lists beside a docked Inspector, keeps template groups, and turns off with its editor', () => {
+test('the element bar keeps template groups, and turns off with its editor', () => {
   const group: InspectorNode = { kind: 'group', label: 'Track', description: 'The route drawn', children: [flag('smooth'), list('points')] };
   const nodes = [flag('a'), list('stops'), group, number('b')];
-  assert.deepEqual(ids(elementBar({ ...element, nodes, inspectorHosted: true })), ['title', 'param:boxes.hero.stops', 'group:1:Track', 'done']);
   const bar = elementBar({ ...element, nodes, title: 'Route editor' });
   assert.equal(bar.label, 'Route editor');
   assert.deepEqual(ids(bar), ['title', 'param:boxes.hero.a', 'param:boxes.hero.stops', 'group:2:Track', 'param:boxes.hero.b', 'done']);
@@ -347,7 +223,7 @@ test('the schema accepts what a builder produces, and refuses unknown keys, a du
   assert.equal(editBarActionSchema.safeParse({ owner: bar.owner, itemId: 'done' }).success, false);
 });
 
-test('the schema refuses a repeated option id, a slider without a range or step, a repeated id in a group, and kinds it does not have', () => {
+test('the schema refuses a repeated option id, a repeated id in a group, and kinds it does not have', () => {
   const parses = (...items: object[]) => editBarSchema.safeParse({ ...popoverBar({ ...popover, nodes: [] }), groups: [{ id: 'x', items }] }).success;
   const choice = (id: string, options?: object[]) => ({ id, label: id, enabled: true, ...(options ? { options } : {}) });
   const menu = (...options: object[]) => ({ kind: 'menu', id: 'm', label: 'M', enabled: true, options });
@@ -357,10 +233,6 @@ test('the schema refuses a repeated option id, a slider without a range or step,
   assert.equal(parses(menu(choice('a', [choice('c'), choice('c')]))), false);
   // One level of submenu.
   assert.equal(parses(menu(choice('a', [choice('b', [choice('c')])]))), false);
-  const slider = { kind: 'slider', id: 's', label: 'S', enabled: true, value: 0, min: 0, max: 1, step: 0.1 };
-  assert.equal(parses(slider), true);
-  assert.equal(parses({ ...slider, max: 0 }), true);
-  for (const wrong of [{ min: 2 }, { step: 0 }, { step: -1 }]) assert.equal(parses({ ...slider, ...wrong }), false);
   const press = { kind: 'button', id: 'b', label: 'B', enabled: true };
   const held = { kind: 'group', id: 'g', label: 'G', items: [{ kind: 'label', id: 'b', label: 'B', enabled: true }] };
   assert.equal(parses(held), true);
@@ -371,14 +243,16 @@ test('the schema refuses a repeated option id, a slider without a range or step,
 });
 
 function actionable(): EditBar {
-  const bar = cropBar({ ...crop, settings: [{ id: 'box', nodes: [number('gap'), flag('shadow'), ...compactSix.slice(0, 3), color('tint')] }] });
+  const bar = popoverBar({ ...popover, nodes: [number('gap'), flag('shadow'), ...compactSix.slice(0, 3), color('tint')] });
   const choice = (id: string, enabled: boolean) => ({ id, label: id, enabled });
-  // A menu with submenus, one of them off, and a disabled button: states the crop bar does not have.
+  // A menu with submenus, one of them off, a toggle and a disabled button: states the popover's bar does not have.
   return { ...bar, groups: [...bar.groups, { id: 'extra', items: [
     { kind: 'menu', id: 'mode', label: 'Mode', enabled: true, options: [
       { ...choice('open', true), options: [choice('a', true), choice('b', false)] },
       { ...choice('shut', false), options: [choice('c', true)] },
     ] },
+    { kind: 'toggle', id: 'grid', label: 'Grid', enabled: true, active: false },
+    { kind: 'button', id: 'reset', label: 'Reset', enabled: true },
     { kind: 'button', id: 'off', label: 'Off', enabled: false },
   ] }] };
 }
@@ -387,31 +261,28 @@ const act = (bar: EditBar, itemId: string, value?: unknown, change: Partial<Edit
 
 test('an action for another owner or an earlier revision of the bar is rejected, whatever it names', () => {
   const bar = actionable();
-  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset-crop', undefined, { revision: 2 })), { ok: false, reason: 'stale' });
-  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset-crop', undefined, { revision: 4 })), { ok: false, reason: 'stale' });
-  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset-crop', undefined, { owner: { kind: 'crop', id: 'other' } })), { ok: false, reason: 'owner' });
-  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset-crop', undefined, { owner: { kind: 'text', id: 'hero' } })), { ok: false, reason: 'owner' });
+  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset', undefined, { revision: 1 })), { ok: false, reason: 'stale' });
+  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset', undefined, { revision: 3 })), { ok: false, reason: 'stale' });
+  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset', undefined, { owner: { kind: 'popover', id: 'other' } })), { ok: false, reason: 'owner' });
+  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset', undefined, { owner: { kind: 'element', id: 'boxes.story.size' } })), { ok: false, reason: 'owner' });
   // The owner is checked before the revision.
-  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset-crop', undefined, { owner: { kind: 'crop', id: 'other' }, revision: 1 })), { ok: false, reason: 'owner' });
+  assert.deepEqual(resolveEditBarAction(bar, act(bar, 'reset', undefined, { owner: { kind: 'popover', id: 'other' }, revision: 1 })), { ok: false, reason: 'owner' });
 });
 
-test('a bar that differs only in values keeps its revision, so the next step of a slider drag is not stale', () => {
+test('a bar that differs only in values keeps its revision, so the next keystroke is not stale', () => {
   // The revision is the host's input: the same one for the same controls, whatever their values.
-  const before = cropBar({ ...crop, zoom: 2, ppi: { value: 300, quality: '' } });
-  const after = cropBar({ ...crop, zoom: 3, ppi: { value: 200, quality: 'fair' } });
-  assert.notDeepEqual(after, before);
-  assert.equal(after.revision, before.revision);
-  assert.deepEqual(ids(after), ids(before));
-  const next = resolveEditBarAction(after, act(before, 'zoom', Math.log(3.5), { phase: 'change' }));
-  assert.deepEqual(next.ok && 'itemId' in next && [next.itemId, next.value], ['zoom', Math.log(3.5)]);
+  const bar = (value: number) => popoverBar({ ...popover, nodes: [{ ...number('gap'), value }] });
+  assert.notDeepEqual(bar(3), bar(2));
+  assert.deepEqual(ids(bar(3)), ids(bar(2)));
+  const next = resolveEditBarAction(bar(3), act(bar(2), 'param:boxes.hero.gap', 4));
+  assert.equal(next.ok && 'target' in next && next.value, 4);
 });
 
 test('an action names a control the bar has and that is on, with a value it takes', () => {
   const bar = actionable();
   const reason = (action: EditBarAction) => { const result = resolveEditBarAction(bar, action); return result.ok ? 'ok' : result.reason; };
   assert.equal(reason(act(bar, 'nothing')), 'unknown-item');
-  assert.equal(reason(act(bar, 'zoom-value')), 'unknown-item');
-  assert.equal(reason(act(bar, 'more-settings:box')), 'unknown-item');
+  assert.equal(reason(act(bar, 'more-settings:settings')), 'unknown-item');
   assert.equal(reason(act(bar, 'off')), 'disabled');
   assert.equal(reason(act(bar, 'mode', 'b')), 'disabled');
   // A choice under a submenu that is off is off too; a submenu itself takes no action.
@@ -419,14 +290,8 @@ test('an action names a control the bar has and that is on, with a value it take
   assert.equal(reason(act(bar, 'mode', 'open')), 'invalid-value');
   assert.equal(reason(act(bar, 'mode', 'd')), 'invalid-value');
   assert.equal(reason(act(bar, 'mode', 'a')), 'ok');
-  assert.equal(reason(act(bar, 'reset-crop', 1)), 'invalid-value');
-  assert.equal(reason(act(bar, 'caption', 'yes')), 'invalid-value');
-  assert.equal(reason(act(bar, 'zoom', 99, { phase: 'change' })), 'invalid-value');
-  assert.equal(reason(act(bar, 'zoom', -1, { phase: 'change' })), 'invalid-value');
-  assert.equal(reason(act(bar, 'zoom', Number.NaN, { phase: 'change' })), 'invalid-value');
-  assert.equal(reason(act(bar, 'zoom', '1', { phase: 'change' })), 'invalid-value');
-  assert.equal(reason(act(bar, 'photo-actions', 'nothing')), 'invalid-value');
-  assert.equal(reason(act(bar, 'photo-actions')), 'invalid-value');
+  assert.equal(reason(act(bar, 'reset', 1)), 'invalid-value');
+  assert.equal(reason(act(bar, 'grid', 'yes')), 'invalid-value');
   assert.equal(reason(act(bar, 'param:boxes.hero.gap', 'wide')), 'invalid-value');
   assert.equal(reason(act(bar, 'param:boxes.hero.gap', 9)), 'invalid-value');
   assert.equal(reason(act(bar, 'param:boxes.hero.tint', '#xyz')), 'invalid-value');
@@ -436,62 +301,25 @@ test('an action names a control the bar has and that is on, with a value it take
   assert.deepEqual(resolveEditBarAction(off, act(off, 'param:boxes.hero.a', true)), { ok: false, reason: 'disabled' });
 });
 
-test('a slider takes each step of a gesture and then its commit, and no other control has a phase', () => {
-  const bar = actionable();
-  const result = (itemId: string, value: unknown, phase?: EditBarAction['phase']) => {
-    const done = resolveEditBarAction(bar, act(bar, itemId, value, phase ? { phase } : {}));
-    return done.ok ? 'itemId' in done ? [done.phase, done.value] : 'ok' : done.reason;
-  };
-  assert.deepEqual(result('zoom', 1, 'change'), ['change', 1]);
-  assert.deepEqual(result('zoom', undefined, 'commit'), ['commit', undefined]);
-  // A change carries the value, the commit none, and a value alone says neither.
-  assert.equal(result('zoom', undefined, 'change'), 'invalid-value');
-  assert.equal(result('zoom', 1, 'commit'), 'invalid-value');
-  assert.equal(result('zoom', 1), 'invalid-value');
-  assert.equal(result('reset-crop', undefined, 'commit'), 'invalid-value');
-  assert.equal(result('param:boxes.hero.gap', 3, 'change'), 'invalid-value');
-  assert.equal(editBarActionSchema.safeParse(act(bar, 'zoom', 1, { phase: 'change' })).success, true);
-  assert.equal(editBarActionSchema.safeParse({ ...act(bar, 'zoom', 1), phase: 'end' }).success, false);
-});
-
-test('what opens a surface of the host\'s own says so, and only that', () => {
-  const bar = cropBar(crop);
-  const menu = item(bar, 'photo-actions');
-  assert.deepEqual(menu.kind === 'menu' && menu.options.filter(({ opens }) => opens).map(({ id, opens }) => [id, opens]), [['replace-photo', 'panel'], ['crop-values', 'panel']]);
-  const caption = item(bar, 'caption');
-  assert.equal(caption.kind === 'toggle' && caption.opens, 'panel');
-  roundTrips(bar);
-  assert.equal(editBarSchema.safeParse({ ...bar, groups: [{ id: 'x', items: [{ ...caption, opens: 'window' }] }] }).success, false);
-});
-
-test('a settings row is there with nothing showing in it, and any other empty group is left out', () => {
-  const bar = cropBar({ ...crop, photoActions: false, caption: undefined, settings: [{ id: 'box', nodes: [] }] });
-  assert.deepEqual(shape(bar).map(([id]) => id), ['zoom', 'crop', 'settings:box', 'done']);
-  assert.deepEqual(shape(bar)[2], ['settings:box', []]);
-  roundTrips(bar);
-});
-
 test('a bar\'s signature follows its controls and what is on, never their values', () => {
   const nodes = [number('gap'), flag('shadow')];
-  const signed = (more: Partial<Parameters<typeof cropBar>[0]> = {}) => editBarSignature(cropBar({ ...crop, settings: [{ id: 'box', nodes }], ...more }));
-  assert.equal(signed({ zoom: 7, caption: { open: true }, settings: [{ id: 'box', nodes: [{ ...nodes[0], value: 4 }, nodes[1]] }] }), signed());
+  const signed = (more: Partial<Parameters<typeof popoverBar>[0]> = {}) => editBarSignature(popoverBar({ ...popover, nodes, ...more }));
+  assert.equal(signed({ nodes: [{ ...nodes[0], value: 4 }, nodes[1]] }), signed());
   assert.equal(signed({ revision: 9 }), signed());
-  assert.notEqual(signed({ assigned: false }), signed());
-  assert.notEqual(signed({ settings: [{ id: 'box', nodes: nodes.slice(0, 1) }] }), signed());
-  assert.notEqual(signed({ box: 'other' }), signed());
+  assert.notEqual(signed({ blocked: 'The book is busy.' }), signed());
+  assert.notEqual(signed({ nodes: nodes.slice(0, 1) }), signed());
+  assert.notEqual(signed({ id: 'other' }), signed());
 });
 
 test('a command resolves to its item and value, and a parameter to the address of its field', () => {
   const bar = actionable();
-  const reset = resolveEditBarAction(bar, act(bar, 'reset-crop'));
+  const reset = resolveEditBarAction(bar, act(bar, 'reset'));
   assert.ok(reset.ok && 'itemId' in reset);
-  assert.deepEqual(reset.ok && 'itemId' in reset && [reset.itemId, reset.item.kind, reset.value], ['reset-crop', 'button', undefined]);
-  const slid = resolveEditBarAction(bar, act(bar, 'zoom', 1.5, { phase: 'change' }));
-  assert.deepEqual(slid.ok && 'itemId' in slid && [slid.itemId, slid.value, slid.phase], ['zoom', 1.5, 'change']);
-  const turned = resolveEditBarAction(bar, act(bar, 'photo-actions', 'rotate-left'));
-  assert.deepEqual(turned.ok && 'itemId' in turned && [turned.itemId, turned.value], ['photo-actions', 'rotate-left']);
+  assert.deepEqual(reset.ok && 'itemId' in reset && [reset.itemId, reset.item.kind, reset.value], ['reset', 'button', undefined]);
+  const chosen = resolveEditBarAction(bar, act(bar, 'mode', 'a'));
+  assert.deepEqual(chosen.ok && 'itemId' in chosen && [chosen.itemId, chosen.value], ['mode', 'a']);
   // A toggle without a value flips.
-  const flipped = resolveEditBarAction(bar, act(bar, 'caption'));
+  const flipped = resolveEditBarAction(bar, act(bar, 'grid'));
   assert.deepEqual(flipped.ok && 'itemId' in flipped && flipped.value, true);
   const gap = resolveEditBarAction(bar, act(bar, 'param:boxes.hero.gap', 3));
   assert.ok(gap.ok && 'target' in gap);
@@ -509,10 +337,6 @@ test('the one rule for a bar\'s row: the first four items that fit, in order, an
   assert.deepEqual(splitCompact([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12], fits), { inline: [2, 4, 6, 8], overflow: [1, 3, 5, 7, 9, 10, 12] });
   assert.deepEqual(splitCompact([1, 3], fits), { inline: [], overflow: [1, 3] });
   assert.deepEqual(splitCompact([], fits), { inline: [], overflow: [] });
-  // The same split is what the row draws: CompactRow gives its draw callback the inline items, then the overflow.
-  const drawn: [boolean, number[]][] = [];
-  renderToStaticMarkup(createElement(CompactRow<number>, { items: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], fits, draw: (items, inline) => { drawn.push([inline, items]); return null; } }));
-  assert.deepEqual(drawn, [[true, [2, 4, 6, 8]], [false, [1, 3, 5, 7, 9, 10]]]);
 });
 
 // The sample templates, loaded from their source as the app does: the real declarations, not a copy of them.
@@ -545,7 +369,7 @@ async function sample(name: 'starter' | 'calendar') {
 }
 
 for (const name of ['starter', 'calendar'] as const) {
-  test('the ' + name + ' sample\'s settings rows pick what CompactRow picks, for every box and element of every sheet', async () => {
+  test('the ' + name + ' sample\'s settings rows hold every setting once, for every box and element of every sheet', async () => {
     const { info, project } = await sample(name);
     let rows = 0, overflowing = 0, shown = 0;
     for (const sheet of project.spreads) {
@@ -564,27 +388,19 @@ for (const name of ['starter', 'calendar'] as const) {
           for (const section of model.sections.filter(({ nodes }) => nodes.length > 0)) {
             const nodes = visibleControls(section.nodes, section.values);
             rows++;
-            // What CompactRow draws inline and in More settings, as the bars call it.
-            const drawn: InspectorNode[][] = [];
-            renderToStaticMarkup(createElement(Fragment, null, createElement(CompactRow<InspectorNode>, { items: nodes, fits: (node) => node.kind === 'field' && node.compact,
-              draw: (items) => { drawn.push(items); return null; } })));
-            const [inline, flyout] = drawn;
-            const row = settingsRow('row', nodes);
+            const { inline, overflow } = splitCompact<InspectorNode>(nodes, (node) => node.kind === 'field' && node.compact);
+            const row = settingsRow(nodes);
             const chosen = row.flatMap((entry) => entry.kind === 'parameter' ? [entry.field] : []);
             assert.deepEqual(chosen, fieldsOf(inline), name + ' ' + sheet.id + ' ' + owner.id + ' ' + section.id);
             assert.deepEqual(chosen.map(({ target }) => fieldPath(target)), nodes.filter((node): node is FieldNode => node.kind === 'field' && node.compact).slice(0, 4).map(({ target }) => fieldPath(target)));
             const more = row.find((entry) => entry.kind === 'flyout');
             // Everything the row does not draw inline is under More settings, in full, and nothing is lost or repeated.
             assert.deepEqual(more?.kind === 'flyout' ? deep(more.items).flatMap((entry) => entry.kind === 'parameter' ? [entry.field] : []) : [],
-              fieldsOf(flyout ?? []));
+              fieldsOf(overflow));
             assert.equal(!!more, nodes.length > chosen.length);
             shown += chosen.length;
             if (more) overflowing++;
-            // A popover bar and a crop bar built from the same nodes carry the same items.
             const bar = popoverBar({ id: 'x', revision: 0, nodes });
-            const controls = (items: readonly EditBarItem[]) => deep(items).map((entry) => entry.kind === 'parameter' ? [entry.id, entry.presentation, entry.field] : [entry.id]);
-            assert.deepEqual(controls(bar.groups.find(({ id }) => id === 'settings')?.items ?? []), controls(settingsRow('settings', nodes)));
-            assert.deepEqual(cropBar({ ...crop, settings: [{ id: 'row', nodes }] }).groups.find(({ id }) => id === 'settings:row')?.items ?? [], row);
             roundTrips(bar);
             for (const entry of row) if (entry.kind === 'parameter') assert.deepEqual(resolveEditBarAction(bar, { owner: bar.owner, revision: 0, itemId: entry.id, value: entry.field.value }),
               { ok: true, item: entry, target: entry.field.target, value: entry.field.value });
