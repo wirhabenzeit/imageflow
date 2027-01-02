@@ -27,9 +27,11 @@ public struct BookWindowLayout: Equatable, Codable, Sendable {
     public var modes: PanelModes
     /// Of the expanded panes; nil for one that the user has not dragged.
     public var sidebarWidth: Double?, inspectorWidth: Double?
+    /// Likewise. What was kept before the window had it lacks it.
+    public var assetsHeight: Double?
     public var canvas: CanvasLayout
 
-    public init(modes: PanelModes = .init(), sidebarWidth: Double? = nil, inspectorWidth: Double? = nil, canvas: CanvasLayout = .init()) {
-        (self.modes, self.sidebarWidth, self.inspectorWidth, self.canvas) = (modes, sidebarWidth, inspectorWidth, canvas)
+    public init(modes: PanelModes = .init(), sidebarWidth: Double? = nil, inspectorWidth: Double? = nil, assetsHeight: Double? = nil, canvas: CanvasLayout = .init()) {
+        (self.modes, self.sidebarWidth, self.inspectorWidth, self.assetsHeight, self.canvas) = (modes, sidebarWidth, inspectorWidth, assetsHeight, canvas)
     }
 }

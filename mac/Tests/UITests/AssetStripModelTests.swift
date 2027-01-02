@@ -62,11 +62,28 @@ final class AssetStripModelTests: XCTestCase {
         let model = AssetStripModel()
         model.apply(AssetState(photos: [], texts: [], book: books[0]))
         model.updateView { $0.photoSort = .name }
-        model.setHeight(300, isOver: true)
         model.apply(AssetState(photos: [], texts: [], book: books[1]))
         model.apply(AssetState(photos: [], texts: [], book: books[0]))
-        XCTAssertEqual(model.viewOptions.height, 300)
         XCTAssertEqual(model.viewOptions.photoSort, .name)
+    }
+
+    /// The betas of 1.2 kept the height of the panel with these settings. It is read, and stays for the windows that have none of their own.
+    func testTheHeightOfAnEarlierVersionOutlastsAnotherChoice() {
+        let preferences = PanelPreferences(), key = "AssetStrip.view.Aare", book = AssetState(photos: [], texts: [], book: "Aare")
+        func stored(_ text: String) -> AssetStripModel {
+            preferences.set(Data(text.utf8), key)
+            let model = AssetStripModel(preferences)
+            model.apply(book)
+            return model
+        }
+        let model = stored(#"{"photoSort":"name","height":300}"#)
+        XCTAssertEqual(model.viewOptions.earlierHeight, 300)
+        model.updateView { $0.grouping = .day }
+        let again = AssetStripModel(preferences)
+        again.apply(book)
+        XCTAssertEqual([again.viewOptions.earlierHeight, again.viewOptions.grouping == .day ? 1 : 0], [300, 1])
+        XCTAssertEqual(stored(#"{"tileScale":0.5}"#).viewOptions.earlierHeight, 132, "The slider before that")
+        XCTAssertNil(stored("{}").viewOptions.earlierHeight)
     }
 
     func testTheLastFileTakesItsTabWithIt() {

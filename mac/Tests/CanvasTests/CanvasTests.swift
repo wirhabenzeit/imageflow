@@ -388,7 +388,7 @@ final class AssetStripTests: XCTestCase {
 
     func testStripAppliesStateTabsAndFilters() {
         let (_, strip) = makeStrip()
-        XCTAssertEqual(strip.preferredHeight, 170)
+        XCTAssertEqual([nil, .nan, 20, 200.4, 4000].map(AssetStripView.bounded), [170, 170, 126, 200, 600])
         strip.model.apply(AssetState(photos: (0..<9).map { photo("p\($0)") },
                                texts: (0..<3).map { text("t\($0)") }))
         XCTAssertEqual(strip.model.visibleCount, 9)

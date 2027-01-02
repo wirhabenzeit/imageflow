@@ -217,7 +217,7 @@ final class AssetTilesTests: XCTestCase {
         fill(40)
         for isCompact in [false, true] {
             strip.compact = isCompact
-            strip.setFrameSize(NSSize(width: 900, height: strip.preferredHeight))
+            strip.setFrameSize(NSSize(width: 900, height: isCompact ? AssetStripView.compactHeight : AssetStripView.stripHeight))
             settle()
             let scroller = try XCTUnwrap(scroll.horizontalScroller), shown = strip.convert(scroller.bounds, from: scroller)
             XCTAssertEqual(scroll.scrollerStyle, .legacy)
@@ -241,7 +241,7 @@ final class AssetTilesTests: XCTestCase {
         XCTAssertEqual(strip.scrolledBy, offset, accuracy: 1)
         for isCompact in [true, false] {
             strip.compact = isCompact
-            strip.setFrameSize(NSSize(width: 900, height: strip.preferredHeight))
+            strip.setFrameSize(NSSize(width: 900, height: isCompact ? AssetStripView.compactHeight : AssetStripView.stripHeight))
             settle()
             assertDrawn("compact \(isCompact)")
             XCTAssertEqual(strip.centreID, middle)

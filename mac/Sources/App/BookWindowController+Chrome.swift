@@ -17,7 +17,7 @@ extension BookWindowController {
         workspace.leaveFocus()
         sidebar.show(layout.modes.sidebar, width: layout.sidebarWidth)
         inspector.show(layout.modes.inspector, width: layout.inspectorWidth)
-        assetsPane.set(layout.modes.assets)
+        assetsPane.show(layout.modes.assets, height: layout.assetsHeight)
         canvasShows.show(layout.canvas)
     }
 
@@ -98,6 +98,7 @@ extension BookWindowController {
                 Follower(of: { [weak self] in self?.assets }) { [weak self] in
                     guard let self, let assets = $0 else { return }
                     assetStrip.model.apply(assets)
+                    assetsPane.adopt(assetStrip.model.viewOptions.earlierHeight)
                     showImported()
                     assetOperations.askForPhotosAccessIfNeeded(assets)
                 },

@@ -146,12 +146,6 @@ public final class AssetStripModel {
         setViewOptions(options)
     }
 
-    /// The edge of the panel is dragged. `isOver` keeps the height for the book.
-    public func setHeight(_ height: Double, isOver: Bool) {
-        if viewOptions.height != height { viewOptions.height = height }
-        if isOver { saveViewOptions() }
-    }
-
     private func relist(_ change: Change = .list) {
         let before = sections
         list()

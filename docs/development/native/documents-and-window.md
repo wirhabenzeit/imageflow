@@ -212,13 +212,14 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 
 | Whose | What | Where |
 | --- | --- | --- |
-| The window's | selected sheets, page and photos; the modes of the panels, the widths of the side panes, the layout of the canvas (`BookWindowLayout`) | `BookWorkspace`; macOS keeps the selected sheet and the layout with the window (`BookWindowState`) |
+| The window's | selected sheets, page and photos; the modes of the panels, the widths of the side panes, the height of the asset strip, the layout of the canvas (`BookWindowLayout`) | `BookWorkspace`; macOS keeps the selected sheet and the layout with the window (`BookWindowState`) |
 | The next new window's | the layout and the size of the window that was arranged last; which sections of the Inspector are folded | `PanelPreferences`, in the user defaults |
 | The book's, on this Mac | whether its cover is hidden | `BookFlag`, by the book's ID, so it stays when the book is renamed or moved |
 | Nobody's | Focus Mode, zoom, guides, the photo that is open | gone with the window |
 
 - **Focus Mode** hides the panels and notes the modes from before (`BookWorkspace.modesBeforeFocus`). Those are the window's layout meanwhile, for macOS and for the next window. A panel that is brought back by hand ends it.
 - A window that macOS opens again gets its own layout, which does not become that of the next new one.
+- The betas of 1.2 kept the height of the asset strip with the book's sorting (`AssetViewOptions.earlierHeight`). A window without a height of its own takes that one; it stays in the book's choices, so a beta still reads it.
 - UI checks neither read nor write the user defaults; `PanelPreferences.noted` says what a check would have kept.
 
 ### The bars of the window

@@ -52,9 +52,6 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     public var canPlace: () -> Bool = { false }
     /// The program that a text's folder belongs to, as Obsidian for a note in one of its vaults: its name, and what opens the text there.
     public var programOf: ((AssetItem) -> (name: String, open: () -> Void)?)?
-    /// The strip wants another height (its edge was dragged, or another book has its own): the host updates its
-    /// height constraint and gives the canvas the difference (C-14).
-    public var onPreferredHeightChanged: (() -> Void)?
     /// Files dropped on the strip from Finder or Photos, with the mode the drop means (`copy` or `link`): the
     /// Option key inverts the book's own policy for this drop, as the Electron strip's drop does.
     public var onImportFiles: ((DroppedFiles, ImportMode) -> Void)?
@@ -69,19 +66,10 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     /// The compact strip's height: top border and one row of small tiles, no control bar.
     public static let compactHeight: CGFloat = 72
 
-    /// The strip's height: compact is fixed; otherwise it is the one its edge was dragged to.
-    public var preferredHeight: CGFloat {
-        compact ? Self.compactHeight : expandedHeight
-    }
-    private var expandedHeight: CGFloat { Self.bounded(model.viewOptions.height.map { CGFloat($0) } ?? Self.stripHeight) }
-    private static func bounded(_ height: CGFloat) -> CGFloat { min(maximumHeight, max(minimumHeight, height.rounded())) }
-
-    /// The edge is dragged: the tiles follow. `isOver` keeps the height for the book.
-    public func setPanelHeight(_ height: CGFloat, isOver: Bool) {
-        let wanted = Double(Self.bounded(height))
-        if model.viewOptions.height != wanted { tiles.holdCentre() }
-        model.setHeight(wanted, isOver: isOver)
-        tellHeight()
+    /// The expanded strip's height where its edge was dragged to `height`. nil: nowhere yet. Which one it has is the window's (`BookWorkspace.assetsHeight`).
+    public static func bounded(_ height: CGFloat?) -> CGFloat {
+        guard let height, height.isFinite else { return stripHeight }
+        return min(maximumHeight, max(minimumHeight, height.rounded()))
     }
 
     /// A single row of small thumbnails filling the height, without the tab, filter and toolbar bar. Drag,
@@ -104,8 +92,6 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
 
     public let model: AssetStripModel
     public private(set) lazy var tiles = AssetTilesModel(model)
-    /// The height that the host was told last, of the strip that is not compact.
-    private var toldHeight = AssetStripView.stripHeight
 
     private let backgroundView = NSBox()
     private let topBorder = NSBox()
@@ -270,15 +256,7 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
     private func changed(_ change: AssetStripModel.Change, before: [AssetStripModel.Section]) {
         tiles.changed(change)
         if change != .looks { reloadQuickLookIfOpen() }
-        tellHeight()
         if change == .tab { onChoose?() }
-    }
-
-    /// Another book has its own height, and the edge can be dragged.
-    private func tellHeight() {
-        guard expandedHeight != toldHeight else { return }
-        toldHeight = expandedHeight
-        if !compact { onPreferredHeightChanged?() }
     }
 
     /// The selected asset shown first in the strip.
