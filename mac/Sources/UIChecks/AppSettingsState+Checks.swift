@@ -11,7 +11,7 @@ public extension AppSettingsState {
     func texts(of pane: SettingsPane) -> [String] {
         let list: [String?]
         switch pane {
-        case .general: list = ["Appearance", choices.appearance.title, "Version", version, "Update channel", updates.channel.title, updates.text]
+        case .general: list = ["Appearance", choices.appearance.title, "Version", version, "Update channel", updates.channel.title, updates.text, choices.notifiesOfLongWork && areNoticesAllowed == false ? Self.noticesRefused : nil]
         case .sources:
             let photos = photosAccess.map(SourceStatus.init(photos:))
             list = ["Lightroom Classic", lightroom?.status.text ?? "Checking…", lightroom?.pluginLabel, lightroomError, lightroomNotice, "Apple Photos", photos?.text ?? "Checking…"]
@@ -37,6 +37,8 @@ public extension AppSettingsState {
     @discardableResult
     func press(_ title: String, in pane: SettingsPane) -> Bool {
         if pane == .general, title == Self.webKitTitle { onSetShowsBooksWithWebKit?(!choices.showsBooksWithWebKit); return true }
+        if pane == .general, title == Self.noticesTitle { onSetNotifies?(!choices.notifiesOfLongWork); return true }
+        if pane == .general, title == Self.allowNoticesTitle { onAllowNotices?(); return true }
         if pane == .general, let next = AppAppearance.allCases.first(where: { $0.title == title }) { onSetAppearance?(next); return true }
         guard buttonTitles(of: pane).contains(title) else { return false }
         switch pane {

@@ -24,6 +24,10 @@ final class BookJobs: NSObject, NSMenuItemValidation {
         super.init()
     }
 
+    /// One export runs at a time, so a notification of the next takes the place of the last one's.
+    private let noticeID = "export " + UUID().uuidString
+    private var notices: WorkNotices { host.services.notices }
+
     private var info: BookInfo? { workspace.shownSheets?.info }
     private var title: String { info?.title ?? host.folderOfDocument?.deletingPathExtension().lastPathComponent ?? "Book" }
 
@@ -98,6 +102,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
             return host.report("This book is being exported already. Export it again when that is done.")
         }
         (exporting, lastOutcome) = (true, "")
+        notices.began(noticeID) { [weak bookWindow] in bookWindow?.makeKeyAndOrderFront(nil) }
     }
 
     /// The question on show, whether to save a PDF with problems.
@@ -107,7 +112,8 @@ final class BookJobs: NSObject, NSMenuItemValidation {
 
     /// Asks the user whether to save a PDF with these errors.
     private func mayExport(_ errors: [RenderFinding]) async -> Bool {
-        await question.ask(ExportQuestionState(problems: ExportReport.exportErrors(errors), isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: bookWindow)
+        notices.waits(noticeID, .pdfHasProblems)
+        return await question.ask(ExportQuestionState(problems: ExportReport.exportErrors(errors), isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: bookWindow)
     }
 
     private func finish(_ ending: BookExports.Ending, of use: Use) {
@@ -118,9 +124,11 @@ final class BookJobs: NSObject, NSMenuItemValidation {
             return
         case .saved(let place, let found):
             lastOutcome = "saved:" + place.path
+            notices.ended(noticeID, use == .proof ? .proofSaved : .pdfSaved)
             host.report((use == .proof ? "Proof saved." : "PDF saved.") + ExportReport.exportFound(found, isProof: use == .proof))
         case .cancelled(let isWithdrawn):
             lastOutcome = "cancelled"
+            notices.ended(noticeID, nil)
             let isPrint = use == .print
             host.report(isWithdrawn ? "\(isPrint ? "Printing" : "Export") cancelled: this book’s template is not trusted any more. \(isPrint ? "Nothing was printed." : "No PDF was saved.")" : isPrint ? "Printing cancelled." : "Export cancelled.")
         case .failed(let message): fail(message, of: use)
@@ -129,6 +137,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
     }
     private func fail(_ message: String, of use: Use) {
         lastOutcome = "failed:" + message
+        notices.ended(noticeID, use == .print ? .printFailed : .exportFailed)
         host.report((use == .print ? "Printing failed: " : "Export failed: ") + message)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -160,11 +169,15 @@ final class BookJobs: NSObject, NSMenuItemValidation {
         // All of it in memory: the file need not wait for the panel, which may stay open for long.
         let proof = (try? Data(contentsOf: file)).flatMap(PDFDocument.init(data:))
         try? FileManager.default.removeItem(at: file)
-        guard host.isBookOpen else { return printing = nil }
+        guard host.isBookOpen else {
+            notices.ended(noticeID, nil)
+            return printing = nil
+        }
         guard let proof, proof.pageCount > 0 else {
             printing = nil
             return fail("The proof that was made for it cannot be read.", of: .print)
         }
+        notices.ended(noticeID, .proofReady)
         host.ports.print(.init(document: proof, title: title + " - Proof"), on: bookWindow) { [weak self] ending in
             guard let self else { return }
             printing = nil

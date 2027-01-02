@@ -316,6 +316,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate {
 
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
+        // Its separator stands over the divider of the sidebar, and what is before it in the sidebar: see "The bars of the window" in docs/development/native/documents-and-window.md.
         toolbar.allowsUserCustomization = false
         toolbar.autosavesConfiguration = false
 

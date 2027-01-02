@@ -29,10 +29,11 @@ public final class AppSettingsState {
 
     /// The choices of the user as their file has them, which cannot be observed: read again after each of them.
     public struct Choices: Equatable, Sendable {
-        public var appearance: AppAppearance = .system, showsBooksWithWebKit = false, syncAutomatically = true, keepOriginals = true
+        public var appearance: AppAppearance = .system, showsBooksWithWebKit = false, syncAutomatically = true, keepOriginals = true, notifiesOfLongWork = false
         public init() {}
         public init(_ settings: NativeSettings) {
-            (appearance, showsBooksWithWebKit, syncAutomatically, keepOriginals) = (settings.appearance, settings.showsBooksWithWebKit, settings.syncAutomatically, settings.keepOriginals)
+            (appearance, showsBooksWithWebKit, syncAutomatically) = (settings.appearance, settings.showsBooksWithWebKit, settings.syncAutomatically)
+            (keepOriginals, notifiesOfLongWork) = (settings.keepOriginals, settings.notifiesOfLongWork)
         }
     }
     /// How the books and the template library sync.
@@ -71,6 +72,9 @@ public final class AppSettingsState {
     public var version = ""
     /// What shows books until the app is opened again.
     public var isShowingBooksWithWebKit = false
+    /// macOS shows the notifications that the user has turned on; nil: not known yet.
+    public var areNoticesAllowed: Bool?
+    var lacksPermissionForNotices: Bool { choices.notifiesOfLongWork && areNoticesAllowed == false }
     public let updates: UpdatesState
 
     // MARK: Sources (macOS)
@@ -100,6 +104,9 @@ public final class AppSettingsState {
     // MARK: Actions
     @ObservationIgnored public var onSetAppearance: ((AppAppearance) -> Void)?
     @ObservationIgnored public var onSetShowsBooksWithWebKit: ((Bool) -> Void)?
+    @ObservationIgnored public var onSetNotifies: ((Bool) -> Void)?
+    /// The user wants to allow the notifications.
+    @ObservationIgnored public var onAllowNotices: (() -> Void)?
     @ObservationIgnored public var onSource: ((SourceStatus.Action) -> Void)?
     @ObservationIgnored public var onAddAgent: ((String) -> Void)?
     @ObservationIgnored public var onCopyConfiguration: (() -> Void)?
@@ -112,6 +119,9 @@ public final class AppSettingsState {
     @ObservationIgnored public var onSetKeepOriginals: ((Bool) -> Void)?
     @ObservationIgnored public var onManageSyncedBooks: (() -> Void)?
 
+    public static let noticesTitle = "Notify when long work ends", allowNoticesTitle = "Allow Notifications…"
+    public static let noticesNote = "When an export, a download or a sync that took a while ends and another app is in front. Notifications do not name the book."
+    public static let noticesRefused = "macOS does not show notifications of ImageFlow."
     public static let webKitTitle = "Show books with WebKit"
     static let engineNote = "Quit ImageFlow and open it again to change this."
 

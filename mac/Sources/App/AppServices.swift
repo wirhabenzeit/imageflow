@@ -48,13 +48,15 @@ final class WindowServices {
     let trash: @Sendable (URL) throws -> Void
     /// A window of a book that is open when the app quits may come back with the next launch.
     let keepsWindows: Bool
+    let notices: WorkNotices
     /// Whether the app has asked, since it started, for a book that holds photos it could not read.
     var hasAskedForPhotos = false
 
     /// Where the previews are kept from one launch to the next, and how wide they are.
     struct PreviewPlaces { let folder: URL; var width = PreviewCache.fullWidth }
 
-    init(ports: AppPorts, preferences: PanelPreferences, photos: any PhotosLibraryPort, lightroom: LightroomApp?, previews: PreviewPlaces, trash: @escaping @Sendable (URL) throws -> Void, keepsWindows: Bool) {
+    init(ports: AppPorts, preferences: PanelPreferences, photos: any PhotosLibraryPort, lightroom: LightroomApp?, previews: PreviewPlaces, trash: @escaping @Sendable (URL) throws -> Void, keepsWindows: Bool, notices: WorkNotices) {
+        self.notices = notices
         (self.ports, self.preferences, self.photos, self.lightroom, self.previews, self.trash, self.keepsWindows) = (ports, preferences, photos, lightroom, previews, trash, keepsWindows)
     }
 }
@@ -93,13 +95,13 @@ extension AppServices {
         caches = run.folder("IMAGEFLOW_PREVIEW_CACHE").map(AppCaches.init) ?? caches
         drafts = run.folder("IMAGEFLOW_DRAFT_STORE") ?? drafts
         #endif
-        let ports = AppPorts(.live, isAttended: true), lightroom = resources.map(LightroomApp.init(resources:))
+        let ports = AppPorts(.live, isAttended: true), lightroom = resources.map(LightroomApp.init(resources:)), settings = NativeSettings.ofApp(launch)
         return AppServices(
-            launch: launch, options: options, settings: .ofApp(launch), ports: ports,
+            launch: launch, options: options, settings: settings, ports: ports,
             otherApps: OtherApps(agents: .ofUser, lightroom: lightroom, claude: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") },
                                  open: { _ = try await NSWorkspace.shared.open([$0], withApplicationAt: $1, configuration: NSWorkspace.OpenConfiguration()) }),
             windows: WindowServices(ports: ports, preferences: PanelPreferences(.standard), photos: SystemPhotos.library(), lightroom: lightroom, previews: .init(folder: caches.folder("previews")), trash: trash,
-                                    keepsWindows: !run.isAsked),
+                                    keepsWindows: !run.isAsked, notices: WorkNotices(settings, ports)),
             caches: caches,
             // What can be made again is the system's to clear and no part of a backup. An app that was given a folder keeps all of it there.
             pictures: PicturePlaces(userData: launch.userData, caches: launch.hasOwnFolder ? nil : caches.folder("pictures"), adoptsOlder: run.isRelease, looksUpPlaces: true),

@@ -113,6 +113,50 @@ final class SettingsAppTests: AppTestCase {
         self.made = nil
     }
 
+    /// macOS is asked when the user wants notifications, and what it says is shown. Nothing asks the user of this Mac: `Answers` does for macOS.
+    func testNotificationsAreTurnedOnAndMacOSMayNotShowThem() async throws {
+        let made = try make(), state = made.state, user = Answers()
+        made.window.select(.general)
+        XCTAssertFalse(state.choices.notifiesOfLongWork)
+        func isRefused() -> Bool { state.texts(of: .general).contains(AppSettingsState.noticesRefused) }
+        await user.whileAsked {
+            XCTAssertEqual(user.askedForNotices, [], "Nobody is asked before")
+            state.press(AppSettingsState.noticesTitle, in: .general)
+            XCTAssertTrue(made.kept.notifiesOfLongWork)
+            XCTAssertEqual(user.askedForNotices, [true])
+            XCTAssertTrue(isRefused())
+            state.press(AppSettingsState.allowNoticesTitle, in: .general)
+            XCTAssertEqual(user.handed.map(\.words).filter { $0.contains("Notifications-Settings") }.count, 1)
+            // Allowed in System Settings, which is seen when the window is back.
+            user.allowsNotices = true
+            made.window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+            XCTAssertEqual(user.askedForNotices.last, false, "Coming back asks nothing")
+            XCTAssertFalse(isRefused())
+            let asked = user.askedForNotices.count
+            state.press(AppSettingsState.noticesTitle, in: .general)
+            XCTAssertFalse(made.kept.notifiesOfLongWork)
+            XCTAssertEqual(user.askedForNotices.count, asked)
+        }
+    }
+
+    /// Books that sync one after the other are one sync.
+    func testALongSyncSaysOnceHowItEnded() async throws {
+        let user = Answers()
+        try await away(user) { notices in
+            @MainActor func sync(_ standing: SyncOverview.Summary, templatesFailed: Bool = false) { for isWorking in [true, false, true, false] { notices.syncs(isWorking) { (standing, templatesFailed) } } }
+            sync(.idle)
+            try await wait(for: "the notification") { user.notices == [.synced] }
+            sync(.idle)
+            sync(.waitingForNetwork)
+            sync(.needsUser(2))
+            try await wait(for: "the other one") { user.notices == [.synced, .syncWaits(books: 2)] }
+            sync(.idle, templatesFailed: true)
+            try await wait(for: "what failed") { user.notices.last == .syncFailed }
+            XCTAssertEqual(user.notices.count, 3)
+            XCTAssertEqual(Set(user.noticeIDs).count, 1, "Each takes the place of the one before")
+        }
+    }
+
     func testUpdatesShowWhatWasChosenAndThatADevelopmentBuildHasNone() throws {
         let made = try make {
             try $0.set(automaticUpdates: false)

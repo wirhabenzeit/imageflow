@@ -65,7 +65,8 @@ to the React app in `src/` (reference implementation). Native idioms may differ 
    needs export in the native document service.
 3. Focus Mode button: hides all three panels and restores their previous modes.
 4. Presentation: later.
-5. Keep native: glass groups, divider-aligned tracking separators, icons only.
+5. Keep native: glass groups, divider-aligned tracking separators, icons only. Not customizable: the separator, or a button
+   moved past it, would stand over the wrong panel (docs/development/native/documents-and-window.md, "The bars of the window").
 6. Status bar: drop the "Spread N ·" prefix (position shown on the right); show the "Click a photo or text to edit"
    hint only while nothing is selected; add the book check badge (issue count, click lists findings; needs the check
    pipeline in the native service); keep the "Temporary copy" notice until real saving; no sync/agent status yet.

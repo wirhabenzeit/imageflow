@@ -43,8 +43,9 @@ extension AppServices {
         var timing = SyncTiming()
         // Checks need not wait a minute each time.
         if let poll = run["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
+        let settings = NativeSettings.ofApp(launch.settings)
         return AppServices(
-            launch: launch, options: options, settings: .ofApp(launch.settings), ports: ports,
+            launch: launch, options: options, settings: settings, ports: ports,
             otherApps: OtherApps(agents: agents, lightroom: lightroom, claude: { agents.application(of: .claude) }, open: { file, _ in record.note(file.path) }),
             windows: WindowServices(
                 ports: ports, preferences: PanelPreferences(), photos: FakePhotosLibrary.chosen(by: run.environment) ?? SystemPhotos.library(asksForAccess: false), lightroom: nil,
@@ -53,7 +54,7 @@ extension AppServices {
                 trash: { file in
                     guard let bin = record.trash.withLock({ $0 }) else { throw CocoaError(.featureUnsupported) }
                     try FileManager.default.moveItem(at: file, to: bin.appendingPathComponent(file.lastPathComponent))
-                }, keepsWindows: false),
+                }, keepsWindows: false, notices: WorkNotices(settings, ports)),
             caches: caches,
             pictures: PicturePlaces(userData: run.folder("IMAGEFLOW_USER_DATA") ?? options.work.appendingPathComponent("user", isDirectory: true), caches: nil, adoptsOlder: false, looksUpPlaces: false),
             drafts: run.folder("IMAGEFLOW_DRAFT_STORE"),
@@ -81,6 +82,10 @@ extension AppPorts.Actions {
             record.note("print \(asked.title), \(asked.document.pageCount) pages")
             ended(.printed)
         }
+        // macOS is never asked, and shows nothing.
+        actions.mayNotify = { _, answer in answer(false) }
+        actions.notify = { _, notice in record.note("notification " + notice.title) }
+        (actions.takeDownNotices, actions.watchNotices) = ({}, { _ in })
         // A check chooses from it, without a menu over what the user is doing.
         actions.popUp = { _, _, _ in }
         actions.copy = record.copy

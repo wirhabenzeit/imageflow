@@ -89,7 +89,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private func look() {
         guard window?.isVisible == true else { return }
         switch pane {
-        case .general: break
+        case .general: lookAtNotices()
         case .sources:
             lookAtLightroom()
             lookAtPhotos()
@@ -101,6 +101,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private func wire() {
         state.onSetAppearance = { [weak self] in self?.set(appearance: $0) }
         state.onSetShowsBooksWithWebKit = { [weak self] in self?.set(webKit: $0) }
+        state.onSetNotifies = { [weak self] in self?.set(notifies: $0) }
+        state.onAllowNotices = { [weak self] in
+            self?.lookAtNotices(asks: true) { [weak self] isAllowed in
+                let id = Bundle.main.bundleIdentifier ?? ""
+                // macOS asks once. After that only System Settings has it.
+                if !isAllowed { self?.ports.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" + id)!) }
+            }
+        }
         state.onSource = { [weak self] in self?.act($0) }
         state.onAddAgent = { [weak self] id in if let app = AgentApp(rawValue: id) { self?.add(to: app) } }
         state.onCopyConfiguration = { [weak self] in self?.copyConfiguration() }
@@ -130,6 +138,20 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private func set(webKit: Bool) {
         do { try sync.settings.set(showsBooksWithWebKit: webKit) } catch { show(error) }
         refresh()
+    }
+
+    /// macOS is asked for permission when the user wants notifications, and not before.
+    private func set(notifies: Bool) {
+        do { try sync.settings.set(notifiesOfLongWork: notifies) } catch { show(error) }
+        refresh()
+        lookAtNotices(asks: true)
+    }
+    private func lookAtNotices(asks: Bool = false, then: @escaping (Bool) -> Void = { _ in }) {
+        guard state.choices.notifiesOfLongWork else { return }
+        ports.mayNotify(asks: asks) { [weak self] isAllowed in
+            self?.state.areNoticesAllowed = isAllowed
+            then(isAllowed)
+        }
     }
 
     // MARK: Sources

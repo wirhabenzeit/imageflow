@@ -274,18 +274,35 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         try await drawn(book)
         try await wait(for: "a cover that can be exported", within: 60) { isLive(book) && jobs.canExport(cover: true) }
         let cover = folder.appendingPathComponent("cover.pdf")
-        jobs.export(cover: true, to: cover)
-        try await ended(book)
+        let answers = Answers()
+        try await away(answers) { notices in
+            jobs.export(cover: true, to: cover)
+            try await ended(book)
+            XCTAssertEqual(answers.notices, [.pdfSaved])
+            // The user is there, or wants none.
+            notices.isInFront = { true }
+            jobs.export(cover: true, to: cover)
+            try await ended(book)
+            notices.isInFront = { false }
+            try services.settings.set(notifiesOfLongWork: false)
+            jobs.export(cover: true, to: cover)
+            try await ended(book)
+            XCTAssertEqual(answers.notices.count, 1)
+        }
         XCTAssertEqual(jobs.lastOutcome, "saved:" + cover.path)
         let sheet = try pdf(cover)
         XCTAssertEqual(sheet.pageCount, 1)
         XCTAssertTrue(sheet.string?.contains("Our Summer") == true, sheet.string ?? "no text")
 
         let content = folder.appendingPathComponent("content.pdf")
-        jobs.export(to: content)
-        XCTAssertTrue(jobs.exporting)
-        book.editing.exports.cancel()
-        try await ended(book)
+        let cancelled = Answers()
+        try await away(cancelled) { _ in
+            jobs.export(to: content)
+            XCTAssertTrue(jobs.exporting)
+            book.editing.exports.cancel()
+            try await ended(book)
+        }
+        XCTAssertEqual(cancelled.notices, [], "Who cancels knows it")
         XCTAssertEqual(jobs.lastOutcome, "cancelled")
         XCTAssertFalse(FileManager.default.fileExists(atPath: content.path), "Nothing is saved")
         try await wait(for: "another export is offered") { jobs.canExport(cover: false) }
@@ -313,7 +330,13 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
     func testExportAnywaySavesThePDFAndListsItsProblemsInTheBookCheck() async throws {
         let place = try starterBook()
         try shorten(place)
-        let print = folder.appendingPathComponent("print.pdf"), (book, question) = try await asked(aboutThePDF: place, as: print), jobs = book.jobs
+        let print = folder.appendingPathComponent("print.pdf"), answers = Answers()
+        var waiting: (book: BookWindowController, question: ExportQuestionState)?
+        try await away(answers) { _ in
+            waiting = try await asked(aboutThePDF: place, as: print)
+            XCTAssertEqual(answers.notices, [.pdfHasProblems], "The export waits for the user, who is not there")
+        }
+        let (book, question) = try XCTUnwrap(waiting), jobs = book.jobs
         XCTAssertEqual(question.title, "Export PDF with errors?")
         XCTAssertTrue(question.problems.contains("1 photo on 1 spread will print from cached previews."), question.problems)
         question.answer(true)

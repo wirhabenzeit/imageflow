@@ -41,7 +41,7 @@ public struct NativeSettings: Sendable {
     // MARK: Preferences
 
     /// The choices that are single values, by their names in the defaults, which are those they had in `preferences.json`. One that was not made has no value.
-    enum Preference: String, CaseIterable { case appearance, showsBooksWithWebKit, automaticUpdates, updateChannel, syncAutomatically, keepOriginals }
+    enum Preference: String, CaseIterable { case appearance, showsBooksWithWebKit, automaticUpdates, updateChannel, syncAutomatically, keepOriginals, notifiesOfLongWork }
 
     /// How the app looks.
     public var appearance: AppAppearance { (value(.appearance) as? String).flatMap(AppAppearance.init) ?? .system }
@@ -50,6 +50,10 @@ public struct NativeSettings: Sendable {
     /// Whether the Mac app shows books with the WebKit of macOS in place of its own Chromium, as an iPad does. An experiment, from the next launch on; checks and PDFs stay with Chromium.
     public var showsBooksWithWebKit: Bool { value(.showsBooksWithWebKit) as? Bool ?? false }
     public func set(showsBooksWithWebKit: Bool) throws { try set(showsBooksWithWebKit ? true : nil, .showsBooksWithWebKit) }
+
+    /// Whether macOS notifies the user when something that took long ends while they are in another app. Off until the user wants it.
+    public var notifiesOfLongWork: Bool { value(.notifiesOfLongWork) as? Bool ?? false }
+    public func set(notifiesOfLongWork: Bool) throws { try set(notifiesOfLongWork ? true : nil, .notifiesOfLongWork) }
 
     /// Whether the app looks for updates by itself. On until the user turns it off.
     public var automaticUpdates: Bool { value(.automaticUpdates) as? Bool ?? true }
@@ -132,7 +136,7 @@ extension NativeSettings.Preference {
     fileprivate func taken(from values: [String: Any]) -> Any? {
         switch self {
         case .appearance, .updateChannel: values[rawValue] as? String
-        case .showsBooksWithWebKit, .automaticUpdates, .syncAutomatically, .keepOriginals: values[rawValue] as? Bool
+        case .showsBooksWithWebKit, .automaticUpdates, .syncAutomatically, .keepOriginals, .notifiesOfLongWork: values[rawValue] as? Bool
         }
     }
 }

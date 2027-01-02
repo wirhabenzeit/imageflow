@@ -44,6 +44,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         controller = BookDocumentController()
         assert(NSDocumentController.shared === controller)
         controller.ports = ports
+        services.windows.notices.start()
         // Also a release build that a check started leaves the windows of the user's app alone.
         controller.restoresBooks = services.isOfUser
         // The books that were open come back with the app, unless the user chose in System Settings that windows are closed with their app.
@@ -74,6 +75,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             }
         }
         sync = AppSync(launch.settings, settings, engine: engine, locations: launch.locations, pictures: pictures, timing: services.syncTiming, compiled: services.caches.compiledTemplates) { [unowned self] in templates }
+        sync.onChange { [notices = services.windows.notices, sync] in if let sync { notices.look(at: sync) } }
         sync.start()
         // The status bars of the windows read it.
         agents = AgentAccess(launch.settings, settings, controller) { [unowned self] in templates }
@@ -174,6 +176,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     /// Volumes that report no changes, such as network shares. Nor does Photos tell of access given in System Settings.
     func applicationDidBecomeActive(_ notification: Notification) {
+        services.windows.notices.cameToFront()
         pictures?.checkAccess()
         for document in controller.books { Task { await document.session.checkOutside() } }
     }

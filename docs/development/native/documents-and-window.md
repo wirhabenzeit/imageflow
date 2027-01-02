@@ -234,6 +234,9 @@ A command has one selector and one owner. The menu bar finds the owner through `
 What is chosen, on or off is a state of the control, not a symbol or a colour in its label: a `Toggle` or a `Picker` in a menu, `.toggleStyle(.button)` in a bar, and `accessibleToggle` or the trait `.isSelected` for a control that draws its state itself. `ControlStateTests` reads it as VoiceOver gets it (`AccessibilityTree`).
 The edge above the asset strip is a splitter for VoiceOver (`PanelEdgeView`): it has a value, and is moved by steps, or by the arrow keys where Tab goes to every control.
 
+**The toolbar is the same for everyone** (`allowsUserCustomization` is off). One of its items is a tracking separator, which stands over the divider of the sidebar, and what is before it belongs to the sidebar. That changes with the mode: in the compact mode the Sidebar button goes before the title, as the rail has no room for it, and the Export button turns into a cross while
+an export runs. Customize Toolbar… would let the separator be dragged away or a button past it, and a saved arrangement would then put it over the wrong panel in one of the modes. This was decided from how the toolbar is built; a customizable one was not tried. A toolbar without the separator would give up the sidebar of full height. Nothing is lost by it: every command of the toolbar is in the menu bar too, where System Settings can give it a key.
+
 #### Words, widths and contrast
 
 - **Width.** A bar shows the first of its rows that fits (`ViewThatFits`), and what it leaves out is in its menu: the settings of an element behind *More*, the turns, *Reset Crop* and *Caption…* of a photo in *More photo actions*. `EditBarController` has the state and the commands, `EditBarContentView` the rows.
@@ -406,6 +409,9 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 - **Other apps** (the plugin folder of Lightroom Classic, the settings of Claude Code, Codex and Antigravity) are only reached through `OtherApps`, which `AppServices` makes: in a check it has another home (`IMAGEFLOW_TEST_HOME`) and opens nothing. What a window asks of the user, hands to other programs, copies or beeps goes by the `AppPorts` it was given. ImageFlow is added by the app's own program where it has one (`AgentApps`).
 - **Assets → Copy Imported Files into Book** is the book's own setting (`set_import_mode`, a command without a TypeScript counterpart).
 - **The Dock** shows one share of all that is counted: originals prepared for an export, files being copied into a book, and downloads (`CombinedProgress`, drawn by `DockProgress`).
+- **Notifications** (`WorkNotices`) are off until the user wants them, in Settings → General, and macOS is asked for permission then and never before. Where macOS refuses, the pane says so and leads to System Settings. `WorkNoticeRule` says when there is one: an export, a print or a download that took 10 s, or a sync that took a minute,
+  ends or waits for an answer while another app is in front, and the same was not said since the user was last here. Each export window, download and the sync has one notification at most; a new one takes its place, and all go when the app comes to the front. What the user cancelled says nothing, nor does a sync that waits for the network.
+  Anyone can read them on a locked screen, so they name no book, photo or folder and no reason. Books sync one after the other: a sync has ended when none has begun for 5 s. They go by `AppPorts`, so a check asks macOS for nothing and only notes them.
 - **`app.log` and `sync.log`** are in `~/Library/Logs/ImageFlow`, the files the Electron app writes, too: starting and quitting step by step and what failed; how each sync ended. Help → Show Sync Log shows the latter in the Finder.
 
 ## Interaction notes

@@ -52,3 +52,7 @@ Choose **View → Presentation** (⇧W) to present from the current spread, or *
 **ImageFlow → Settings…** (⌘,) opens settings. Under **General**, choose Light, Dark or System. This changes the app's appearance; book pages and PDFs keep the template's colours.
 
 For automatic update checks, Stable/Beta channels and **Restart to Update**, see [Updates](getting-started.md#updates).
+
+## Notifications
+
+Turn on **Settings → General → Notify when long work ends** to hear from ImageFlow while you work in another app: when an export, a proof to print, a download or a sync that took a while ends, fails or needs an answer from you. It is off at first, and macOS asks for your permission when you turn it on. Notifications don't name the book. Click one to return to ImageFlow.

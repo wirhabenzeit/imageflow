@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowAppSupport
 import ImageFlowSyncSetup
 import PDFKit
 import UniformTypeIdentifiers
@@ -55,6 +56,13 @@ final class AppPorts {
         var showNews: @MainActor (NSAlert, NSWindow) -> Void
         /// Asks for the printer and the copies, and prints.
         var print: @MainActor (Printing, NSWindow, @escaping @MainActor (Printed) -> Void) -> Void
+        /// Whether macOS shows notifications of the app. `asks`: the user is asked, if they never were.
+        var mayNotify: @MainActor (_ asks: Bool, @escaping @MainActor (Bool) -> Void) -> Void
+        /// The ID: of what it is about, for which there is one notification at most.
+        var notify: @MainActor (String, WorkNotice) -> Void
+        var takeDownNotices: @MainActor () -> Void
+        /// Calls with the ID of a notification that was clicked.
+        var watchNotices: @MainActor (@escaping @MainActor (String) -> Void) -> Void
         /// Shows a menu at a point of the screen, and says when it is gone.
         var popUp: @MainActor (NSMenu, NSPoint, @escaping @MainActor () -> Void) -> Void
         /// Onto the pasteboard.
@@ -120,7 +128,11 @@ extension AppPorts.Actions {
         guard let operation = PrintRun.operation(for: asked) else { return ended(.failed) }
         // From the run loop, as `popUp`: the system prints in a loop of its own.
         onRunLoop { PrintRun(ended).start(operation, on: window) }
-    }, popUp: { menu, point, closed in
+    }, mayNotify: { asks, answer in
+        Task { answer(await NoticeCentre.isAllowed(asks: asks)) }
+    }, notify: { id, notice in
+        Task { await NoticeCentre.post(id, notice) }
+    }, takeDownNotices: { NoticeCentre.takeDown() }, watchNotices: { NoticeCentre.shared.watch($0) }, popUp: { menu, point, closed in
         // From the run loop and not in a task: while a menu is open, the main queue then goes on, and with it the book and the page.
         onRunLoop {
             menu.popUp(positioning: nil, at: point, in: nil)
@@ -162,6 +174,10 @@ extension AppPorts {
     func show(_ files: [URL]) { _ = actions.openOutside(.show(files)) }
     func show(_ file: URL) { show([file]) }
     func print(_ asked: Printing, on window: NSWindow, _ ended: @escaping @MainActor (Printed) -> Void) { actions.print(asked, window, ended) }
+    func mayNotify(asks: Bool, _ answer: @escaping @MainActor (Bool) -> Void) { actions.mayNotify(asks, answer) }
+    func notify(_ id: String, _ notice: WorkNotice) { actions.notify(id, notice) }
+    func takeDownNotices() { actions.takeDownNotices() }
+    func watchNotices(_ opened: @escaping @MainActor (String) -> Void) { actions.watchNotices(opened) }
     func popUp(_ menu: NSMenu, at point: NSPoint, closed: @escaping @MainActor () -> Void) { actions.popUp(menu, point, closed) }
     func copy(_ text: String) { actions.copy(text) }
     /// What was asked for cannot be done now.
