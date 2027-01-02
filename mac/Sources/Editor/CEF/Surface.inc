@@ -29,6 +29,7 @@ enum class IFPaint { marked, clearing, steady };
 @property(nonatomic) IFRaster raster;             // What the page was last asked to paint.
 @property(nonatomic) IFRaster shown;              // What the layers show.
 @property(nonatomic) IFPaint paint;
+@property(nonatomic) BOOL awaitsSheet;            // The page marks only once the sheet's frame, which has a process of its own, is drawn.
 @property(nonatomic) NSUInteger generation;       // Counts the changes of `raster`; the marks have its color.
 @property(nonatomic) BOOL loaded;                 // The browser has a document to ask.
 @property(nonatomic) double needed;               // Screen pixels per layout pixel at the current zoom.
@@ -88,6 +89,7 @@ void IFSetSurfaceActive(NSView *view, bool active) {
   IFSurface *surface = (IFSurface *)view;
   const bool begins = active && !surface.acceptsPaint;
   surface.acceptsPaint = active;
+  if (begins || !active) surface.awaitsSheet = active;
   if (!active) {
     IFResetSurfaceInput(view);
     [CATransaction begin];
@@ -99,7 +101,8 @@ void IFSetSurfaceActive(NSView *view, bool active) {
     return;
   }
   // The page may already have finished painting while presentation was gated. But its last frame may be from before it showed
-  // the sheet, and white: one with new marks is from after that.
+  // the sheet, and white: one with new marks is from after that. They wait for the sheet's own frame, which draws a heavy sheet, such as
+  // a map, some tenths of a second after the page around it.
   if (begins) IFMarkPaint(surface);
   IFWithHost(view, ^(cef_browser_host_t *host) { host->invalidate(host, PET_VIEW); });
 }
@@ -144,6 +147,12 @@ static NSString *const kIFPaintScript = @R"JS((want => {
       if (!document.documentElement) return requestAnimationFrame(() => { if (view.want === want) view.show(want); });
       view.clear();
       view.keep();
+      const drawn = want.sheet && window.__imageflowSheetDrawn?.();
+      if (!drawn) return view.mark(want);
+      const mark = () => { if (view.want === want) view.mark(want); };
+      drawn.then(mark, mark);
+    };
+    view.mark = want => {
       for (const [x, y] of want.marks) {
         const mark = box(x, y, 3, 3, want.color);
         mark.popover = 'manual';
@@ -200,8 +209,8 @@ static void IFMarkPaint(IFSurface *surface) {
   int rgb[3];
   IFMarks(raster, marks);
   IFMarkColor(generation, rgb);
-  NSString *want = [NSString stringWithFormat:@"{x:%.4f,y:%.4f,page:%.8f,color:'rgb(%d,%d,%d)',marks:[[%.1f,%.1f],[%.1f,%.1f]]}",
-      raster.origin.x, raster.origin.y, raster.page, rgb[0], rgb[1], rgb[2], marks[0].x, marks[0].y, marks[1].x, marks[1].y];
+  NSString *want = [NSString stringWithFormat:@"{x:%.4f,y:%.4f,page:%.8f,sheet:%s,color:'rgb(%d,%d,%d)',marks:[[%.1f,%.1f],[%.1f,%.1f]]}",
+      raster.origin.x, raster.origin.y, raster.page, surface.awaitsSheet ? "true" : "false", rgb[0], rgb[1], rgb[2], marks[0].x, marks[0].y, marks[1].x, marks[1].y];
   IFDevTools(surface, @"Runtime.evaluate", @{@"expression": [NSString stringWithFormat:kIFPaintScript, want]});
   // The page may be gone or replaced in between: then nobody marks anything.
   __weak IFSurface *weak = surface;
@@ -454,6 +463,7 @@ bool IFTakes(IFSurface *view, const uint8_t *pixels, size_t width, size_t height
       IFDevTools(view, @"Runtime.evaluate", @{@"expression": @"{ const view = window.__imageflowPaint; if (view) { view.clear(); view.follow(view.want); } }"});
     } else if (view.paint == IFPaint::clearing && !seen) {
       view.paint = IFPaint::steady;
+      view.awaitsSheet = NO;
       dispatch_async(dispatch_get_main_queue(), ^{ IFSettleSurface(view); });
     }
     good = view.paint == IFPaint::steady;

@@ -192,6 +192,9 @@ so its size follows the window and not the zoom, and scrolling out of the part a
 The raster follows when the zoom pauses for 60 ms. Until then, and until the new paint is there, the previous image is stretched.
 The size of a frame does not tell what it shows: after a change the page marks two corners of what it should paint, and the first frame
 without the marks after one with both in place is the next to be presented (`IFTakes` in `Surface.inc`).
+When the editor takes the place of a sheet's preview, the marks wait for the sheet's own frame: it says that it is ready once it has been rendered, but a heavy sheet, such as a map with its terrain,
+is drawn up to some tenths of a second later, and the page would show an empty frame until then. So the page asks it first (`sheet-drawn`, `web/sheet/drawn.ts`, `afterDrawing` in `src/render.tsx`),
+and the preview stays for as long, at most 1.5 s.
 A heavy sheet is drawn sharp at the new scale only after that, in its own process, and Chromium may not hand over the picture with that last
 change. So the page goes on changing one invisible pixel for 3 s after a zoom (`view.follow`), which brings it.
 The other sheets have only their previews, 2400 pixels wide. Where one is shown more than 1.25 times as large, the part in view is drawn in a
