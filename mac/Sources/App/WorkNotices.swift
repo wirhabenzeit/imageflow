@@ -27,9 +27,14 @@ final class WorkNotices {
     }
 
     /// Also while the user wants none: they may turn it on meanwhile. `show` is called for a click.
-    func began(_ id: String, show: @escaping () -> Void = {}) {
+    func began(_ id: String, show: (() -> Void)? = nil) {
         rule.began(id, .job, at: now())
         shows[id] = show
+    }
+    /// A notification can be clicked after the export ends, but there is no window to show after it closes.
+    func windowClosed(_ id: String) {
+        shows[id] = nil
+        ended(id, nil)
     }
     /// It goes on once the user has answered.
     func waits(_ id: String, _ notice: WorkNotice) { if rule.waits(id, notice, at: now(), isInFront: isInFront()) { say(notice, of: id) } }

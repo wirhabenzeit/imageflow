@@ -214,6 +214,7 @@ final class BookJobs: NSObject, NSMenuItemValidation {
 
     /// The window is closed. Its export ends, as nobody would be told of it. A check does not: it is of the book.
     func end() {
+        notices.windowClosed(noticeID)
         if exporting { exports.stop() }
         question.dismiss()
         printing?.answer(false)

@@ -139,6 +139,24 @@ final class SettingsAppTests: AppTestCase {
         }
     }
 
+    func testClosingAWindowReleasesItsNotificationActionAndIgnoresLateResults() async throws {
+        let user = Answers()
+        try await away(user) { notices in
+            let id = UUID().uuidString
+            weak var target: NSObject?
+            do {
+                let window = NSObject()
+                target = window
+                notices.began(id) { _ = window.description }
+            }
+            XCTAssertNotNil(target)
+            notices.windowClosed(id)
+            XCTAssertNil(target)
+            notices.ended(id, .pdfSaved)
+            XCTAssertTrue(user.notices.isEmpty)
+        }
+    }
+
     /// Books that sync one after the other are one sync.
     func testALongSyncSaysOnceHowItEnded() async throws {
         let user = Answers()

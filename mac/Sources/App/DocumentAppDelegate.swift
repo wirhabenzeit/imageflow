@@ -75,7 +75,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             }
         }
         sync = AppSync(launch.settings, settings, engine: engine, locations: launch.locations, pictures: pictures, timing: services.syncTiming, compiled: services.caches.compiledTemplates) { [unowned self] in templates }
-        sync.onChange { [notices = services.windows.notices, sync] in if let sync { notices.look(at: sync) } }
+        sync.onChange { [notices = services.windows.notices, weak sync] in if let sync { notices.look(at: sync) } }
         sync.start()
         // The status bars of the windows read it.
         agents = AgentAccess(launch.settings, settings, controller) { [unowned self] in templates }
