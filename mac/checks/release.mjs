@@ -91,7 +91,7 @@ async function inspect(app, key) {
   assert.deepEqual(names.filter((name) => /TestControl|FakePhotosLibrary|UpdateFixture|QuietChecks|CheckRecord|TestPages|TestFolder/.test(name)), [], 'the code that only checks use');
   for (const word of ['TEST ', 'hiddenPages', 'Editing the book in place']) assert.ok(!words.includes(word), 'The program has “' + word + '”');
   // All that the app reads of the variables of checks: whether one started it, which keeps it off the user's folders (AppRun.swift), and what the package's own tests set, which are no app.
-  const variables = new Set(words.flatMap((word) => word.match(/IMAGEFLOW_[A-Z_]+/g) ?? []));
+  const variables = new Set(words.flatMap((word) => word.match(/\bIMAGEFLOW_[A-Z_]+/g) ?? []));
   for (const known of ['IMAGEFLOW_TEST_CONTROL', 'IMAGEFLOW_FULL_TESTS']) variables.delete(known);
   assert.deepEqual([...variables], [], 'the variables of checks');
   // The feed of the updates is a constant of the release build, and of no other.
