@@ -2,24 +2,23 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
-import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPictures
 import ImageFlowUI
 
 /// What the asset strip shows of a book that the app edits itself, from the book, its pictures and its files. No service is asked.
 @MainActor
-final class StripAssets {
+public final class StripAssets {
     /// `state` has changed for another reason than an edit: a picture came or went, a linked file, a thumbnail.
-    var onChange: (() -> Void)?
+    public var onChange: (() -> Void)?
     /// How long to wait for more of what `onChange` tells of: while previews come, each brings a change.
-    var pause: TimeInterval { pictures?.progress == nil ? 0.3 : 1 }
+    public var pause: TimeInterval { pictures?.progress == nil ? 0.3 : 1 }
 
     private let queue: EditQueue
     private let pictures: DocumentPictures?
     private var excerpts = Excerpts()
 
-    init(_ queue: EditQueue, _ pictures: DocumentPictures?) {
+    public init(_ queue: EditQueue, _ pictures: DocumentPictures?) {
         (self.queue, self.pictures) = (queue, pictures)
         var observer = PicturesObserver()
         observer.onStripChange = { [weak self] in self?.onChange?() }
@@ -27,15 +26,15 @@ final class StripAssets {
     }
     private var observation: ObservationToken?
     /// The window goes.
-    func end() {
+    public func end() {
         observation?.cancel()
         onChange = nil
     }
     /// The template's layouts or page numbers are others.
-    func templateChanged() { onChange?() }
+    public func templateChanged() { onChange?() }
 
     /// The book with all edits so far. nil when it cannot be read as one.
-    func state() async -> AssetState? {
+    public func state() async -> AssetState? {
         guard let (sources, book) = try? await queue.sources() else { return nil }
         let details = await pictures?.details() ?? [:], linked = await pictures?.linked() ?? [:]
         let before = excerpts
@@ -48,7 +47,7 @@ final class StripAssets {
     private var known: (sources: BookSources, details: [String: PictureDetails], state: AssetState)?
 
     /// An asset of the last `state`, as the Inspector shows it; nil if it is gone.
-    func inspected(_ key: AssetKey) async -> (item: AssetItem, details: AssetInspectorModel.Details)? {
+    public func inspected(_ key: AssetKey) async -> (item: AssetItem, details: AssetInspectorModel.Details)? {
         guard let known, let item = known.state[key] else { return nil }
         switch key.kind {
         case .photo:

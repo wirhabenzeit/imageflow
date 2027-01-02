@@ -3,7 +3,6 @@ import ImageFlowAppSupport
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
-import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
 import ImageFlowPictures
@@ -15,11 +14,11 @@ import ImageFlowUI
 ///
 /// The window asks for what a panel shows with every edit. An answer is nil when the book has no such sheet.
 @MainActor
-final class SwiftPanels {
-    var onDrawing: ((ShownDrawing) -> Void)?
+public final class SwiftPanels {
+    public var onDrawing: ((ShownDrawing) -> Void)?
     /// The newest there is.
-    var drawing: ShownDrawing? { drawings.drawing }
-    var onNews: ((PanelNews) -> Void)?
+    public var drawing: ShownDrawing? { drawings.drawing }
+    public var onNews: ((PanelNews) -> Void)?
 
     private let queue: EditQueue
     private let pictures: DocumentPictures?
@@ -39,9 +38,9 @@ final class SwiftPanels {
     private static let patience = Duration.seconds(3)
 
     /// The book is open for reading only.
-    var isReadOnly = false
+    public var isReadOnly = false
 
-    init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ sites: BookSites, _ drawings: LocalDrawings) {
+    public init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ sites: BookSites, _ drawings: LocalDrawings) {
         (self.queue, self.pictures, self.declarations, self.sites, self.drawings) = (queue, pictures, declarations, sites, drawings)
         var observer = DrawingObserver()
         observer.onTiles = { [weak self] in self?.onNews?(.tiles) }
@@ -51,23 +50,23 @@ final class SwiftPanels {
 
     private var observation: ObservationToken?
     /// The window goes: it is told of no more drawings.
-    func end() {
+    public func end() {
         observation?.cancel()
         (onDrawing, onNews) = (nil, nil)
     }
 
     private var template: String { declarations.bundle?.lastPathComponent ?? "" }
 
-    func templateChanged() { onNews?(.template) }
+    public func templateChanged() { onNews?(.template) }
     /// What the live page has marked, now that it shows a sheet as it is.
-    func take(_ marks: PageMarks) { if self.marks.take(marks, template: template) { onNews?(.marks) } }
+    public func take(_ marks: PageMarks) { if self.marks.take(marks, template: template) { onNews?(.marks) } }
     /// What the live page calls the sheets of a book. It may be behind the book on show, or ahead of it.
-    func take(_ names: PageNames) { if self.names.take(names.names, revision: names.revision) { onNews?(.names) } }
+    public func take(_ names: PageNames) { if self.names.take(names.names, revision: names.revision) { onNews?(.names) } }
 
     // MARK: The sheets
 
     /// Throws while nothing is known of what the template declares.
-    func sheets() async throws -> ShownSheets {
+    public func sheets() async throws -> ShownSheets {
         var (list, facts, number, revision) = try await queue.sheets()
         let rows = list.rows.map { SheetNames.Row(id: $0.id.text, layout: $0.layout, label: $0.name) }
         list.name(names.names(of: rows, revision: revision.id))
@@ -78,7 +77,7 @@ final class SwiftPanels {
     // MARK: The layout picker
 
     /// `page`: which one is meant, of a sheet whose pages have a layout each; nil: the left one.
-    func layouts(of sheet: String, page: PageSide?) async throws -> PanelAnswer<LayoutsState>? {
+    public func layouts(of sheet: String, page: PageSide?) async throws -> PanelAnswer<LayoutsState>? {
         let (book, snapshot) = try await queue.book()
         let details = await pictures?.details() ?? [:], linked = await pictures?.linked() ?? [:], template = template
         // What the sites give is loaded again with every loading of the book.
@@ -112,14 +111,14 @@ final class SwiftPanels {
     }
 
     /// What a layout is called and whether it is for a `page` or a `spread`: the picker has one tile for a whole family. nil if the template has no such layout.
-    func layout(_ id: String) async -> (label: String, span: Span)? {
+    public func layout(_ id: String) async -> (label: String, span: Span)? {
         guard let layout = try? await queue.book().0.layout(id) else { return nil }
         return (layout.label, layout.span)
     }
 
     // MARK: The Inspector
 
-    func inspector(of sheet: String, page: PageSide?, photo: PhotoPlace?) async throws -> PanelAnswer<InspectorForm>? {
+    public func inspector(of sheet: String, page: PageSide?, photo: PhotoPlace?) async throws -> PanelAnswer<InspectorForm>? {
         let (book, snapshot) = try await queue.book()
         let details = await pictures?.details() ?? [:]
         guard var form = await Self.inspector(of: ExactString(sheet), page, photo, book, snapshot, details, marks, template) else { return nil }
@@ -128,7 +127,7 @@ final class SwiftPanels {
         return PanelAnswer(state: form, revision: snapshot.revision)
     }
     /// The photo in a box, with its caption, and the layout that the box is of; nil if there is no such box.
-    func photo(in place: BoxPlace) async throws -> (form: InspectorForm.SelectedPhoto, layout: String)? {
+    public func photo(in place: BoxPlace) async throws -> (form: InspectorForm.SelectedPhoto, layout: String)? {
         let (book, snapshot) = try await queue.book(), details = await pictures?.details() ?? [:]
         let form = await Self.inspector(of: place.sheet, place.page, PhotoPlace(page: place.page, box: place.box.text, attached: []), book, snapshot, details, marks, template)
         guard let form, let photo = form.selectedPhoto, let layout = form.layout else { return nil }
@@ -183,7 +182,7 @@ final class SwiftPanels {
     // MARK: The settings of the book
 
     /// The settings of the whole book, for which it needs no sheet.
-    func bookSettings() async throws -> PanelAnswer<InspectorForm> {
+    public func bookSettings() async throws -> PanelAnswer<InspectorForm> {
         let (book, snapshot) = try await queue.book()
         return PanelAnswer(state: await Self.bookSettings(book, readOnly: isReadOnly || snapshot.bookID == nil), revision: snapshot.revision)
     }

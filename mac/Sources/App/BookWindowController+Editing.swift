@@ -5,6 +5,7 @@ import ImageFlowEditing
 import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
+import ImageFlowPanels
 import ImageFlowUI
 import UniformTypeIdentifiers
 

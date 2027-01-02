@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBook
+import ImageFlowConcurrency
 import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowSyncSetup
@@ -183,4 +184,11 @@ extension BookWindowController {
 
     /// Where the book of this window is.
     var folderOfDocument: URL? { (document as? NSDocument)?.fileURL }
+}
+
+extension BookChromeState {
+    /// Only what is another one is told to the bars.
+    func set<Value: Equatable>(_ property: ReferenceWritableKeyPath<BookChromeState, Value>, _ value: Value) {
+        if self[keyPath: property] != value { self[keyPath: property] = value }
+    }
 }

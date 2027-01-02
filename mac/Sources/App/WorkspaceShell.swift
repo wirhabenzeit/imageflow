@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowConcurrency
 import ImageFlowMacViews
 import ImageFlowUI
 import QuartzCore

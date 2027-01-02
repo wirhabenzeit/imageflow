@@ -3,6 +3,7 @@ import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowAppSupport
+import ImageFlowConcurrency
 import ImageFlowLibrary
 import ImageFlowOpenBook
 import ImageFlowPictures

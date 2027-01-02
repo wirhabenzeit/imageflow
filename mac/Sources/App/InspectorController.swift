@@ -6,6 +6,7 @@ import ImageFlowEditing
 import ImageFlowMacViews
 import ImageFlowOpenBook
 import ImageFlowPageChannel
+import ImageFlowPanels
 import ImageFlowUI
 
 /// The inspector pane at the window's right edge, and the edits it makes: page-layout switches and parameter
