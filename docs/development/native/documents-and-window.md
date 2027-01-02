@@ -30,7 +30,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **Quitting** closes all books and asks about each that cannot be saved. A Cancel loses nothing, since what is given up is dropped after the last question; books that were closed by then stay closed. `applicationShouldTerminate`
   answers later, and AppKit waits in a run loop that does not run the main queue if `terminate` was called from it: code quits with
   `DocumentAppDelegate.requestQuit()`. While a sheet is up, AppKit refuses to quit.
-- **Off** in the menus: AppKit's own Duplicate and Revert To Saved (the app has [commands of its own](#duplicate-revert-and-the-title)), Save As, Lock, Browse Versions, Move to iCloud, Print, Page Setup, Export as PDF, Share. The Finder’s Print does nothing. Rename and Move To work.
+- **Off** in the menus: AppKit's own Duplicate and Revert To Saved (the app has [commands of its own](#duplicate-revert-and-the-title)), Save As, Lock, Browse Versions, Move to iCloud, Page Setup, Export as PDF, Share. **Print…** is the window's, which prints [a proof](pictures.md#print-and-export); the document still refuses AppKit's own way to it, by which a script would print without the questions, and the Finder’s Print does nothing. Rename and Move To work.
 - **The type.** A release exports `ch.wirhabenzeit.imageflow.book` and is its Owner (`mac/Info.plist`, `mac/Config/Release.xcconfig`). A build of a checkout only imports the type, with rank Alternate: as an owner it could become what the Finder opens books with.
 - **Undo** in the menu is the book's, except while text is typed, in a native field or in the page: then it is only about that text.
 - **A book that cannot be saved** (a failed save, a conflict, a missing folder) says so in the status bar, in red and in front of everything else, until it can be saved again; the whole text is in the tooltip.
@@ -97,7 +97,8 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 
 - **Duplicate…** (⇧⌘S) copies the book as it is shown, with what is not saved yet, and opens the copy. “Include all files” is there if the book links files or has photos from Photos or Lightroom. `OpenBookPictures.collect` then gets every original, all or none, and
   `DuplicatedBook` writes into the copy's manifests where they are; the user's permission for the files elsewhere does not go along. The copy is written whole or not at all.
-- **Revert To → Last Opened** asks, and can be undone. **Version on Disk** is there while something is not saved, and lets go of it, which Undo brings back, too.
+- **Revert To → Last Opened** asks, and can be undone. **Version on Disk** is there while something is not saved, and lets go of it, which Undo brings back, too. They stand where AppKit puts *Revert To*, below Move To, as a Mac user looks for them there. There is no Browse All Versions: the versions of `NSDocument`
+  would copy the whole folder behind the store ([ADR 0018](../../decisions/0018-native-app-swift-session.md)).
 - **Another program's change beside unsaved edits** asks which version to keep; Decide Later leaves both, and nothing is saved until then. Version on Disk asks again. If it is changed once more before the user has answered,
   they are asked about that version, too (`BookSession.settleOutsideChange`). If what is on the disk cannot be read, it is asked about after 3 s, as another program may still be writing.
 - **The title** is the book's own (`set_title`), and what its window is called; a book without one goes by its file's name, which the title does not change. It is changed in the sidebar, where the file's name is offered, too.
@@ -185,6 +186,7 @@ The rows, their labels, what may be done to each, the choices of *Change Layout*
 
 The whole sidebar is SwiftUI, in `ImageFlowUI`: `SidebarView` has the header, the Book settings and `SheetListView`. `SidebarModel` says what can be done with the sheets, and tells the window. `SheetListModel` has the
 selection, what is in sight and the drag; `SheetListLayout` works out where every sheet is from the shapes of the sheets and the width, so only the tiles in sight are made (with VoiceOver, all).
+It was [compared with the system's `List`](list-comparison.md) on a book of 300 sheets. What takes a drag is also an action for VoiceOver (`SheetListModel.Action`).
 
 - **The drag** is one `DragGesture` on all the sheets, not on a tile: a tile that scrolls away is gone, and its drag with it. It is no drag of the system, as nothing outside the list takes a sheet. On an iPad it
   begins with a long press, since a finger that moves at once scrolls; that compiles, but no app uses it yet.
@@ -212,13 +214,14 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 
 | Whose | What | Where |
 | --- | --- | --- |
-| The window's | selected sheets, page and photos; the modes of the panels, the widths of the side panes, the layout of the canvas (`BookWindowLayout`) | `BookWorkspace`; macOS keeps the selected sheet and the layout with the window (`BookWindowState`) |
+| The window's | selected sheets, page and photos; the modes of the panels, the widths of the side panes, the height of the asset strip, the layout of the canvas (`BookWindowLayout`) | `BookWorkspace`; macOS keeps the selected sheet and the layout with the window (`BookWindowState`) |
 | The next new window's | the layout and the size of the window that was arranged last; which sections of the Inspector are folded | `PanelPreferences`, in the user defaults |
 | The book's, on this Mac | whether its cover is hidden | `BookFlag`, by the book's ID, so it stays when the book is renamed or moved |
 | Nobody's | Focus Mode, zoom, guides, the photo that is open | gone with the window |
 
 - **Focus Mode** hides the panels and notes the modes from before (`BookWorkspace.modesBeforeFocus`). Those are the window's layout meanwhile, for macOS and for the next window. A panel that is brought back by hand ends it.
 - A window that macOS opens again gets its own layout, which does not become that of the next new one.
+- The betas of 1.2 kept the height of the asset strip with the book's sorting (`AssetViewOptions.earlierHeight`). A window without a height of its own takes that one; it stays in the book's choices, so a beta still reads it.
 - UI checks neither read nor write the user defaults; `PanelPreferences.noted` says what a check would have kept.
 
 ### The bars of the window
@@ -226,7 +229,20 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 The toolbar, the status bar and the panels show what `BookChromeState` and their own models have. Nobody asks for them to be drawn again. The owners of the state are observable (`BookChecks`, `BookExports`, `BookJobs`, `DocumentPictures`, `LivePage`, `PreviewPipeline`, `DocumentSync`, `BookWorkspace`), and `BookWindowController.followState` has one `Follower` for each part, which works
 it out again when something it read has changed. A new part of a bar gets a follower of its own or reads in SwiftUI. What AppKit does not make observable is told where it happens: the zoom (`showZoom`), Undo and Redo of a text that is being typed (`historyChanged`), a question on the window, a presentation, and the sheets on the canvas (`Follower.again`). A follower only shows: work that has to be done when something begins or ends, such as holding back a synced version, is called there (`BookExports.willBegin`, `onChange`).
 
-A command has one selector and one owner. The menu bar finds the owner through `BookWindowController.supplementalTarget`, the toolbar names it, and its `validateMenuItem` says whether it is offered. Undo and Redo go by `UndoRouting`.
+A command has one selector and one owner. The menu bar finds the owner through `BookWindowController.supplementalTarget`, the toolbar names it, and its `validateMenuItem` says whether it is offered. Undo and Redo go by `UndoRouting`. Find… goes by `FindRouting`: a text that has a find bar searches itself, a text on the page keeps its keys, and everywhere else in the window of a book ⌘F is the search field of the assets, also from a field of a panel.
+
+What is chosen, on or off is a state of the control, not a symbol or a colour in its label: a `Toggle` or a `Picker` in a menu, `.toggleStyle(.button)` in a bar, and `accessibleToggle` or the trait `.isSelected` for a control that draws its state itself. `ControlStateTests` reads it as VoiceOver gets it (`AccessibilityTree`).
+The edge above the asset strip is a splitter for VoiceOver (`PanelEdgeView`): it has a value, and is moved by steps, or by the arrow keys where Tab goes to every control.
+
+**The toolbar is the same for everyone** (`allowsUserCustomization` is off). One of its items is a tracking separator, which stands over the divider of the sidebar, and what is before it belongs to the sidebar. That changes with the mode: in the compact mode the Sidebar button goes before the title, as the rail has no room for it, and the Export button turns into a cross while
+an export runs. Customize Toolbar… would let the separator be dragged away or a button past it, and a saved arrangement would then put it over the wrong panel in one of the modes. This was decided from how the toolbar is built; a customizable one was not tried. A toolbar without the separator would give up the sidebar of full height. Nothing is lost by it: every command of the toolbar is in the menu bar too, where System Settings can give it a key.
+
+#### Words, widths and contrast
+
+- **Width.** A bar shows the first of its rows that fits (`ViewThatFits`), and what it leaves out is in its menu: the settings of an element behind *More*, the turns, *Reset Crop* and *Caption…* of a photo in *More photo actions*. `EditBarController` has the state and the commands, `EditBarContentView` the rows.
+- **Text.** Text styles, or `@ScaledMetric` where a tile works out its own places. A line of a panel has a least height, not a fixed one. The bars, which have one height, follow larger text as far as `compactTextSize`; what opens from them follows all the way. macOS draws all text styles at one size, so larger text is seen on an iPad only.
+- **Increase Contrast.** The system's colours and controls follow by themselves. What draws its own ground takes `quietGround` or `choiceGround`, which give it an edge. The guides keep the colours they have in print and get a white border.
+- **`PreviewSample`** has the bars and panels in states that are hard to fit, for Xcode's previews and for `PanelLayoutTests`, which looks for controls that are cut off, covered or without a name. `TEST_RUNNER_IMAGEFLOW_PANEL_PICTURES=<folder>` makes that test write pictures of them. Glass is missing in those.
 
 ### Commands about spreads
 
@@ -393,6 +409,9 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 - **Other apps** (the plugin folder of Lightroom Classic, the settings of Claude Code, Codex and Antigravity) are only reached through `OtherApps`, which `AppServices` makes: in a check it has another home (`IMAGEFLOW_TEST_HOME`) and opens nothing. What a window asks of the user, hands to other programs, copies or beeps goes by the `AppPorts` it was given. ImageFlow is added by the app's own program where it has one (`AgentApps`).
 - **Assets → Copy Imported Files into Book** is the book's own setting (`set_import_mode`, a command without a TypeScript counterpart).
 - **The Dock** shows one share of all that is counted: originals prepared for an export, files being copied into a book, and downloads (`CombinedProgress`, drawn by `DockProgress`).
+- **Notifications** (`WorkNotices`) are off until the user wants them, in Settings → General, and macOS is asked for permission then and never before. Where macOS refuses, the pane says so and leads to System Settings. `WorkNoticeRule` says when there is one: an export, a print or a download that took 10 s, or a sync that took a minute,
+  ends or waits for an answer while another app is in front, and the same was not said since the user was last here. Each export window, download and the sync has one notification at most; a new one takes its place, and all go when the app comes to the front. What the user cancelled says nothing, nor does a sync that waits for the network.
+  Anyone can read them on a locked screen, so they name no book, photo or folder and no reason. Books sync one after the other: a sync has ended when none has begun for 5 s. They go by `AppPorts`, so a check asks macOS for nothing and only notes them.
 - **`app.log` and `sync.log`** are in `~/Library/Logs/ImageFlow`, the files the Electron app writes, too: starting and quitting step by step and what failed; how each sync ended. Help → Show Sync Log shows the latter in the Finder.
 
 ## Interaction notes

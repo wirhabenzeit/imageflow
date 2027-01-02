@@ -197,12 +197,83 @@ final class AssetPanelAppTests: AppTestCase {
         XCTAssertEqual(strip.frame.height, Self.smallest, accuracy: 1)
         XCTAssertFalse(strip.viewMenuItems().contains { $0.title.contains("Thumbnails") })
 
-        // The book has its height when it is opened again.
+        // A new window has the height of the one that was arranged last, as it has the widths of its panes.
         drag(to: 260, book)
         try await close(document)
         let next = try await open(folder)
         layout(next.book)
         XCTAssertEqual(next.book.assetStrip.frame.height, 260, accuracy: 1)
+    }
+
+    /// What a divider of a split view is for VoiceOver, and the keys where Tab goes to it.
+    func testTheEdgeIsASplitterThatIsMovedWithoutAPointer() async throws {
+        let (_, book) = try await open(panelBook()), strip = book.assetStrip, edge = book.assetsPane.edge
+        book.bookWindow.setFrame(NSRect(x: 0, y: 0, width: 1440, height: 900), display: true)
+        layout(book)
+        XCTAssertEqual(edge.accessibilityRole(), .splitter)
+        XCTAssertEqual(edge.accessibilityOrientation(), .horizontal)
+        XCTAssertTrue(edge.isAccessibilityElement() && edge.accessibilityLabel()?.isEmpty == false)
+        XCTAssertNotNil(edge.previousKeyView, "Tab comes to it")
+        func now() -> (height: CGFloat, mode: PanelMode) { (strip.isHidden ? 0 : strip.frame.height, book.assetsPane.mode) }
+        func value() -> Double? { (edge.accessibilityValue() as? NSNumber)?.doubleValue }
+        XCTAssertEqual(try XCTUnwrap(value()), Self.usual, accuracy: 1)
+
+        XCTAssertTrue(edge.accessibilityPerformIncrement())
+        XCTAssertEqual(now().height, Self.usual + 20, accuracy: 1)
+        XCTAssertEqual(edge.accessibilityValueDescription(), "\(Int(Self.usual + 20)) points high")
+        edge.setAccessibilityValue(NSNumber(value: 130))
+        for (height, mode) in [(Self.smallest, PanelMode.expanded), (AssetStripView.compactHeight, .compact), (0, .hidden), (0, .hidden)] {
+            XCTAssertTrue(edge.accessibilityPerformDecrement())
+            XCTAssertEqual(now().height, height, accuracy: 1)
+            XCTAssertEqual(now().mode, mode)
+            XCTAssertEqual(try XCTUnwrap(value()), height, accuracy: 1)
+        }
+        XCTAssertEqual(edge.accessibilityValueDescription(), "Hidden")
+        func press(_ key: NSEvent.SpecialKey) throws {
+            let character = String(UnicodeScalar(UInt32(key.rawValue))!)
+            edge.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: book.bookWindow.windowNumber, context: nil,
+                                                              characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: 0)))
+        }
+        for key in [NSEvent.SpecialKey.upArrow, .upArrow, .downArrow] { try press(key) }
+        XCTAssertEqual(now().mode, .compact)
+        try press(.home)
+        XCTAssertEqual(now().height, Self.usual, accuracy: 1)
+        edge.setAccessibilityValue(NSNumber(value: 5000))
+        XCTAssertEqual(now().height, try XCTUnwrap(edge.accessibilityMaxValue() as? NSNumber).doubleValue, accuracy: 2)
+    }
+
+    /// Each window its own: one that is open stays as it is, whatever another window of the same book is given.
+    func testTwoWindowsOfOneBookHaveTheirOwnHeight() async throws {
+        let (document, one) = try await open(panelBook()), two = try XCTUnwrap(document.makeWindow())
+        two.showWindow(nil)
+        try await wait(for: "the other window", within: 60) { two.allows(.newSpread) && two.assets != nil }
+        drag(to: 220, one)
+        drag(to: 300, two)
+        two.assetStrip.model.updateView { $0.photoSort = .name }
+        XCTAssertEqual([one, two].map(\.assetStrip.frame.height), [220, 300])
+        // The edge that ends below the least height is no height to keep.
+        drag(to: 60, two)
+        XCTAssertEqual(two.assetsPane.mode, .compact)
+        XCTAssertEqual([one, two].map(\.workspace.layout.assetsHeight), [220, 300])
+        two.bookWindow.performClose(nil)
+        try await wait(for: "one window") { document.books.count == 1 }
+        XCTAssertEqual(one.assetStrip.frame.height, 220)
+    }
+
+    func testAHeightOfABetaIsTheWindowsUntilItHasItsOwn() async throws {
+        let folder = try panelBook(), (document, book) = try await open(folder), id = try XCTUnwrap(book.assetStrip.model.state.book)
+        XCTAssertNil(book.workspace.assetsHeight)
+        try await close(document)
+        preferences.set(Data(#"{"photoSort":"name","height":250}"#.utf8), "AssetStrip.view." + id)
+        let (same, again) = try await open(folder)
+        layout(again)
+        XCTAssertEqual(again.assetStrip.frame.height, 250, accuracy: 1)
+        XCTAssertNil(preferences.layout.assetsHeight, "Nobody has dragged it")
+        drag(to: 200, again)
+        try await close(same)
+        let (_, last) = try await open(folder)
+        layout(last)
+        XCTAssertEqual(last.assetStrip.frame.height, 200, accuracy: 1)
     }
 
     func testTheCardsOfTextsAndFiles() async throws {

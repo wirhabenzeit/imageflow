@@ -95,8 +95,14 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
 extension AppSync: SyncedBooksApp {}
 
 extension BookDocumentController: SyncedBooksLibrary {
-    func shows(download bookID: String, _ progress: (done: Int, total: Int)?) { DockProgress.show("download " + bookID, progress.map { ($0.done, $0.total) }) }
-    func noted(download bookID: String, _ failure: (any Error)?) { Logs.sync("download", failure.map(LogFile.words(of:)) ?? "done", book: bookID) }
+    func shows(download bookID: String, _ progress: (done: Int, total: Int)?) {
+        DockProgress.show("download " + bookID, progress.map { ($0.done, $0.total) })
+        if progress != nil { setup?.windows.notices.began("download " + bookID) }
+    }
+    func noted(download bookID: String, _ failure: (any Error)?) {
+        Logs.sync("download", failure.map(LogFile.words(of:)) ?? "done", book: bookID)
+        setup?.windows.notices.ended("download " + bookID, failure == nil ? .downloaded : failure is CancellationError || (failure as? URLError)?.code == .cancelled ? nil : .downloadFailed)
+    }
     var openBooks: [OpenSyncedBook] { books.compactMap { document in document.sync.map { OpenSyncedBook(session: document.session, sync: $0) } } }
     func open(_ folder: URL) async throws -> BookSyncModel? {
         let document: BookDocument? = try await withCheckedThrowingContinuation { answer in

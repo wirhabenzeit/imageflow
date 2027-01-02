@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 // What mac/ImageFlow.xcodeproj says of the app, without building it: this runs in CI, which has no Mac. mac/checks/release.mjs and mac/checks/archive.mjs look at the built app.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
-const { helperId, helperSuffixes, identity, thumbnailExtensionId } = await load('mac/identity.mjs');
+const { extensionId, extensions, helperId, helperSuffixes, identity } = await load('mac/identity.mjs');
 const { writeDependencies } = await load('mac/dependencies.mjs');
 const { updatePublicKey } = await load('mac/update-key.mjs');
 const { version } = JSON.parse(await readFile('package.json', 'utf8'));
@@ -71,11 +71,11 @@ test('a build of a checkout never owns the documents of the user', async () => {
   assert.match(scheme, /<PostActions>[\s\S]*\$CONFIGURATION&quot; = Release[\s\S]*lsregister -u[\s\S]*<\/PostActions>\s*<BuildActionEntries>/);
 });
 
-test('each helper app and the extension have an ID and the version of the app', async () => {
+test('each helper app and extension has an ID and the version of the app', async () => {
   for (const [name, kind] of configurations) {
     const app = await settings(name + '.xcconfig'), wanted = identity(kind, version);
     const parts = [...helperSuffixes.map((suffix: string) => ['ImageFlow Helper' + suffix, 'CEFHelper.xcconfig', 'mac/Sources/Editor/CEF/Helper-Info.plist', helperId(wanted.CFBundleIdentifier, suffix)]),
-      ['ImageFlowThumbnail', 'ThumbnailExtension.xcconfig', 'mac/Sources/ThumbnailExtension/Info.plist', thumbnailExtensionId(wanted.CFBundleIdentifier)]];
+      ...extensions.map((one: { name: string }) => { const folder = one.name.replace('ImageFlow', '') + 'Extension'; return [one.name, folder + '.xcconfig', `mac/Sources/${folder}/Info.plist`, extensionId(wanted.CFBundleIdentifier, one)]; })];
     for (const [target, config, file, id] of parts) {
       assert.match(project, new RegExp(`isa = PBXNativeTarget;[^}]*name = "?${target.replace(/[()]/g, '\\$&')}"?;`), target);
       const info = await plist(file, { ...await settings(config, app), TARGET_NAME: target });

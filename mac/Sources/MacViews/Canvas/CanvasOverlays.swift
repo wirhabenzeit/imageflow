@@ -24,8 +24,30 @@ public final class SheetGuidesView: NSView {
     private static let safe = NSColor(srgbRed: 0x1d / 255, green: 0x98 / 255, blue: 0x7d / 255, alpha: 1)
     private static let avoid = NSColor(srgbRed: 0xd9 / 255, green: 0xae / 255, blue: 0x19 / 255, alpha: 0.17)
 
+    /// Increase Contrast of System Settings.
+    var increasesContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast { didSet { if oldValue != increasesContrast { needsDisplay = true } } }
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NSWorkspace.shared.notificationCenter, name = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
+        center.removeObserver(self, name: name, object: nil)
+        if window != nil { center.addObserver(self, selector: #selector(displayOptionsChanged), name: name, object: nil) }
+    }
+    @objc private func displayOptionsChanged() { increasesContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+
     public override func draw(_ dirtyRect: NSRect) {
-        let line = 1 / max(magnification, 0.01)
+        // Their colours are those of print, and may be those of a photo too: with Increase Contrast they are wider, on white.
+        let line = (increasesContrast ? 2 : 1) / max(magnification, 0.01)
+        func stroke(_ path: NSBezierPath, _ color: NSColor, isDashed: Bool = false) {
+            if increasesContrast {
+                path.lineWidth = 2 * line
+                NSColor.white.setStroke()
+                path.stroke()
+            }
+            path.lineWidth = line
+            if isDashed { path.setLineDash([4 * line, 3 * line], count: 2, phase: 0) }
+            color.setStroke()
+            path.stroke()
+        }
         for guide in guides {
             let rect = NSRect(x: guide.rect.minX * bounds.width, y: guide.rect.minY * bounds.height, width: guide.rect.width * bounds.width, height: guide.rect.height * bounds.height)
             switch guide.kind {
@@ -33,14 +55,12 @@ public final class SheetGuidesView: NSView {
                 Self.avoid.setFill()
                 rect.fill(using: .sourceOver)
             case .fold:
-                Self.trim.setFill()
-                NSRect(x: rect.minX - line / 2, y: rect.minY, width: line, height: rect.height).fill()
+                let path = NSBezierPath()
+                path.move(to: NSPoint(x: rect.minX, y: rect.minY))
+                path.line(to: NSPoint(x: rect.minX, y: rect.maxY))
+                stroke(path, Self.trim)
             case .trim, .safe:
-                let path = NSBezierPath(rect: rect)
-                path.lineWidth = line
-                if guide.kind == .safe { path.setLineDash([4 * line, 3 * line], count: 2, phase: 0) }
-                (guide.kind == .safe ? Self.safe : Self.trim).setStroke()
-                path.stroke()
+                stroke(NSBezierPath(rect: rect), guide.kind == .safe ? Self.safe : Self.trim, isDashed: guide.kind == .safe)
             }
         }
     }

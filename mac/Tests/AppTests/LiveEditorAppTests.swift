@@ -273,6 +273,7 @@ private extension LiveEditorAppTests {
         // A click on the text, which this stands for, gives the page the keyboard.
         book.bookWindow.makeFirstResponder(book.browser)
         try await wait(for: "the text has the keys") { book.pageTyping }
+        XCTAssertFalse(try menus(book.bookWindow).offers("Edit", "Find", "Find…"), "⌘F does not take the keys from a text on the page")
     }
     func draft(_ book: BookWindowController) async throws -> String { try await book.evaluate("window.__imageflowEditBar.getState().draft?.text ?? ''", as: String.self) }
     /// Whether the page's edits come to the app.

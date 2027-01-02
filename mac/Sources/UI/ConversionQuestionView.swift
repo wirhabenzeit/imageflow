@@ -42,7 +42,7 @@ public struct ConversionQuestionView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "book.closed")
-                    .font(.system(size: 28))
+                    .font(.largeTitle)
                     .foregroundStyle(.tint)
                     .padding(.top, 2)
                     .accessibilityHidden(true)

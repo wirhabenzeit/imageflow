@@ -14,18 +14,18 @@ One module, `ImageFlowSettings` (`mac/Sources/Settings`), has all choices, at th
 
 | Choice | Where | Why |
 | --- | --- | --- |
-| Appearance, WebKit for books, automatic updates, update channel, automatic sync, keeping originals | the defaults of the app (`UserDefaults.standard`), under the names they had in the file | single values, where macOS keeps those of every app and an administrator can set them |
+| Appearance, WebKit for books, automatic updates, update channel, automatic sync, keeping originals, notifications | the defaults of the app (`UserDefaults.standard`), under the names they had in the file | single values, where macOS keeps those of every app and an administrator can set them |
 | Agent access | `preferences.json` | it lets other programs into the books. That it was turned off must be on the disk, or the user is told. The defaults report nothing of a disk that takes no writes: `synchronize()` was tried with a locked file and returned true |
 | The storage that books sync through, and those before it | `preferences.json` | they change together, in one write, and name a folder |
 
 - **The app's own folder decides.** In the user's folder the preferences are in the defaults, of the app's bundle ID, so a development build has its own. An app that was given a folder (`--user-data`, `--settings`), a check and a test have no defaults: `preferences.json` of that folder has all of it. So such a folder can be moved or thrown away whole, and leaves nothing in `~/Library/Preferences`.
 - **A choice that was not kept is none.** After a change the value is read again. If it is not there, or is managed by an administrator, the change throws, and the window, the app and the next launch go on with what was there. What cannot be found out is that the daemon behind the defaults could not write to the disk; such a choice holds until the app quits, as in any Mac app.
 
-**Migration.** At its first start the new version copies the six values from `preferences.json` into the defaults, checks each, and then sets `preferencesVersion` there. Until that mark is set, the file counts. So:
+**Migration.** At its first start the new version copies the values from `preferences.json` into the defaults, checks each, and then sets `preferencesVersion` there. Until that mark is set, the file counts. So:
 
 - a start that is cut off anywhere, or whose copy fails, changes nothing of what the user sees, and the next start or the next choice does it again;
 - a file that cannot be read is not copied and nothing is chosen over it; one that is damaged is put aside by the next choice, as before;
-- the file keeps the six values, as they were then. Version 1.2.0, and a build with another bundle ID, find what they know. What is chosen there afterwards does not come back into the newer version;
+- the file keeps these values, as they were then. Version 1.2.0, and a build with another bundle ID, find what they know. What is chosen there afterwards does not come back into the newer version;
 - the import from the Electron app still writes `preferences.json`, and goes by whether it is there. The first choice of a new user therefore makes that file, also if it is then empty.
 
 The copied values are removed from the file by no version yet ([0018](0018-native-app-swift-session.md#what-was-there-for-the-electron-app-and-when-it-goes) has the row).

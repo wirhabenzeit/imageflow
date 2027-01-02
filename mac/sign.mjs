@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { bundleId, developmentId, helperId, helperSuffixes, identity as identityOf, setKeys, thumbnailExtension, thumbnailExtensionId } from './identity.mjs';
+import { bundleId, developmentId, helperId, helperSuffixes, extensionId, extensions, identity as identityOf, setKeys } from './identity.mjs';
 import { embeddedProfile, findIdentity, macBuildOptions, provisioningProfileProblem, run, signingCertificate, verifyMacVersion } from './signing.mjs';
 import { updatePublicKey } from './update-key.mjs';
 
@@ -41,6 +41,9 @@ export const expectedEntitlements = {
   },
   jit: { 'com.apple.security.cs.allow-jit': true },
   'thumbnail-extension': { 'com.apple.security.app-sandbox': true },
+  // It reads the previews that the app keeps of the pages, and nothing else outside the book.
+  'preview-extension': { 'com.apple.security.app-sandbox': true,
+    'com.apple.security.temporary-exception.files.home-relative-path.read-only': [bundleId, developmentId].map((id) => `/Library/Caches/${id}/previews/`) },
 };
 /** Throws unless every file of mac/entitlements says what is expected of it, whether this app gets it or not. */
 const verifyEntitlementFiles = () => Promise.all(Object.keys(expectedEntitlements).map((name) => entitlementFile(name)));
@@ -58,6 +61,8 @@ const known = [
   { path: /^Contents\/Frameworks\/ImageFlow Helper( \((Plugin|Alerts)\))?\.app\//, loadsChromium: true, why: 'network and other services: compiles nothing' },
   { path: /^Contents\/PlugIns\/ImageFlowThumbnail\.appex\/Contents\/MacOS\/ImageFlowThumbnail$/, bundle: 'Contents/PlugIns/ImageFlowThumbnail.appex', entitlements: 'thumbnail-extension', loadsChromium: false,
     why: 'renders book cover thumbnails in Finder, sandboxed' },
+  { path: /^Contents\/PlugIns\/ImageFlowPreview\.appex\/Contents\/MacOS\/ImageFlowPreview$/, bundle: 'Contents/PlugIns/ImageFlowPreview.appex', entitlements: 'preview-extension', loadsChromium: false,
+    why: 'shows the cached pages of a book in Quick Look, sandboxed' },
   { path: /^Contents\/Helpers\/imageflow-mcp$/, why: 'talks to the app over a socket' },
   { path: /^Contents\/Helpers\/(esbuild|tsc)$/, why: 'a Go program: compiles nothing at run time' },
   { path: /^Contents\/Frameworks\/Chromium Embedded Framework\.framework\/Versions\/A\/Chromium Embedded Framework$/, library: true, bundle: framework + '/Versions/A' },
@@ -76,7 +81,7 @@ export async function webFiles(app) {
   });
 }
 const needed = ['Contents/MacOS/ImageFlow', ...helperSuffixes.map((suffix) => `Contents/Frameworks/ImageFlow Helper${suffix}.app/Contents/MacOS/ImageFlow Helper${suffix}`),
-  'Contents/PlugIns/ImageFlowThumbnail.appex/Contents/MacOS/ImageFlowThumbnail', 'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp', 'Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate', 'Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater', 'Contents/Resources/template-types/lib/lib.d.ts', 'Contents/Resources/editor/pages.json'];
+  ...extensions.map(({ name, path }) => `Contents/${path}/Contents/MacOS/${name}`), 'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp', 'Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate', 'Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater', 'Contents/Resources/template-types/lib/lib.d.ts', 'Contents/Resources/editor/pages.json'];
 
 async function files(folder) {
   const found = [];
@@ -174,7 +179,7 @@ export function verifyIdentity({ info, parts }, { kind, team }) {
   for (const [key, value] of Object.entries(identityOf('release', info.CFBundleShortVersionString))) assert.deepEqual(info[key], value, 'Not what a release of ImageFlow has in Info.plist: ' + key);
 }
 async function identityParts(app, info) {
-  const id = info.CFBundleIdentifier, bundles = [['', id], ...helperSuffixes.map((suffix) => ['Contents/Frameworks/ImageFlow Helper' + suffix + '.app', helperId(id, suffix)]), ['Contents/' + thumbnailExtension, thumbnailExtensionId(id)]];
+  const id = info.CFBundleIdentifier, bundles = [['', id], ...helperSuffixes.map((suffix) => ['Contents/Frameworks/ImageFlow Helper' + suffix + '.app', helperId(id, suffix)]), ...extensions.map((one) => ['Contents/' + one.path, extensionId(id, one)])];
   return Promise.all(bundles.map(async ([name, wanted]) => ({ name: name || 'the app', wanted, info: await plistIn(join(app, name, 'Contents/Info.plist')),
     signedAs: /^Identifier=(.+)$/m.exec((await run('codesign', ['--display', '--verbose=4', join(app, name)])).stderr)?.[1] })));
 }

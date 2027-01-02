@@ -4,7 +4,7 @@
 
 A book is a macOS document package such as **Senja.imageflow**. Double-click it in Finder to open it. Each book has its own window; reopening it brings that window forward.
 
-Move, duplicate or back up the package as one item. **File → Show in Finder** reveals it. Each book has its own template copy, so library updates do not change existing books.
+Move, duplicate or back up the package as one item. **File → Show in Finder** reveals it. Select a book in Finder and press Space to page through it in Quick Look. It shows the pages as ImageFlow drew them last on this Mac; a book that was not open here yet shows its cover and title. Each book has its own template copy, so library updates do not change existing books.
 
 | File or folder | Contents |
 | --- | --- |

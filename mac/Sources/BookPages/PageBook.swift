@@ -69,7 +69,7 @@ public final class PageBook: Sendable {
     /// What the pages draw of each photo, and the photos whose picture is on its way.
     private let shown: [String: Value]
     private let awaited: Set<String>
-    let folder: URL
+    public let folder: URL
     let scope: String
     /// Of what its pages are drawn from, but for how its sources are.
     private let contents: Data
@@ -77,7 +77,7 @@ public final class PageBook: Sendable {
 
     /// What names the book itself in the cache of the previews.
     public let title: String, templateID: String, templateVersion: String
-    public var folderName: String { folder.lastPathComponent }
+    public var projectBookID: String? { project.string("bookId") }
     /// The same for two books whose sheets look the same: of all that can change a pixel but the code of the template, without what is only of this moment, such as the addresses of the
     /// photos and the history. Of a book for print or a check it says nothing. Not for the main thread.
     public var contentDigest: String {

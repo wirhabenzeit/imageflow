@@ -419,7 +419,8 @@ final class BookDocument: NSDocument {
     override func saveAs(_ sender: Any?) { AppKitRefusals.note() }
     override func saveTo(_ sender: Any?) { AppKitRefusals.note() }
     override func moveToUbiquityContainer(_ sender: Any?) { AppKitRefusals.note() }
-    // There is no printing yet. AppKit raises an exception for a document without a print operation, which ends the CEF app.
+    // A proof is printed by the window (`BookJobs.printProof`), which has the questions, and can be cancelled. What comes here has passed it by, as a script does.
+    // AppKit raises an exception for a document without a print operation, which ends the CEF app.
     override func printDocument(_ sender: Any?) { AppKitRefusals.note() }
     override func print(withSettings settings: [NSPrintInfo.AttributeKey: Any], showPrintPanel: Bool, delegate: Any?, didPrint selector: Selector?,
                         contextInfo: UnsafeMutableRawPointer?) {

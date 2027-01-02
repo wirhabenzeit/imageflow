@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 // this runs in CI, which has neither. mac/checks/release.mjs signs and verifies a real one.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
 const { expectedEntitlements, releaseTeam, signApp, verifyApp } = await load('mac/sign.mjs');
-const { bundleId, helperId, helperSuffixes, identity, thumbnailExtension, thumbnailExtensionId } = await load('mac/identity.mjs');
+const { bundleId, extensionId, extensions, helperId, helperSuffixes, identity } = await load('mac/identity.mjs');
 const { releasePublicKey, throwawayKey } = await load('mac/update-key.mjs');
 
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-verify-'))), tools = join(work, 'tools');
@@ -39,9 +39,9 @@ process.env.PATH = tools + delimiter + process.env.PATH;
 type Info = Record<string, unknown>;
 type Part = { info?: Info; signedAs: string; team: string; entitlements: Info };
 type Case = { files: Record<string, Info>; parts: Record<string, Part>; adHoc: boolean };
-const helper = (suffix: string) => 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app', extension = 'Contents/' + thumbnailExtension;
+const helper = (suffix: string) => 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app', extension = 'Contents/' + extensions[0].path;
 const chromium = 'Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A', sparkle = 'Contents/Frameworks/Sparkle.framework/Versions/B';
-const programOf: Record<string, string> = { '': 'Contents/MacOS/ImageFlow', [extension]: extension + '/Contents/MacOS/ImageFlowThumbnail', [chromium]: chromium + '/Chromium Embedded Framework', [sparkle]: sparkle + '/Sparkle',
+const programOf: Record<string, string> = { '': 'Contents/MacOS/ImageFlow', ...Object.fromEntries(extensions.map(({ name, path }: { name: string; path: string }) => ['Contents/' + path, `Contents/${path}/Contents/MacOS/${name}`])), [chromium]: chromium + '/Chromium Embedded Framework', [sparkle]: sparkle + '/Sparkle',
   [sparkle + '/Updater.app']: sparkle + '/Updater.app/Contents/MacOS/Updater', ...Object.fromEntries(helperSuffixes.map((suffix: string) => [helper(suffix), helper(suffix) + '/Contents/MacOS/ImageFlow Helper' + suffix])) };
 const { jit, app: photos } = expectedEntitlements, library = { 'com.apple.security.cs.disable-library-validation': true };
 
@@ -51,7 +51,8 @@ function release(adHoc = false): Case {
     SUVerifyUpdateBeforeExtraction: true, SUAllowsKeyRotationBeforeExtraction: false, SUEnableAutomaticChecks: false, SUAllowsAutomaticUpdates: false, SUAllowsPackageUpdates: false };
   const version = { CFBundleShortVersionString: info.CFBundleShortVersionString, CFBundleVersion: info.CFBundleVersion }, extra = adHoc ? library : {};
   const part = (id: string, entitlements: Info = {}, own?: Info): Part => ({ signedAs: id, team: releaseTeam, entitlements, ...(own ? { info: own } : {}) });
-  const parts: Case['parts'] = { '': part(bundleId, { ...photos, ...extra }, info), [extension]: part(thumbnailExtensionId(bundleId), expectedEntitlements['thumbnail-extension'], { ...version, CFBundleIdentifier: thumbnailExtensionId(bundleId) }) };
+  const parts: Case['parts'] = { '': part(bundleId, { ...photos, ...extra }, info) };
+  for (const one of extensions) parts['Contents/' + one.path] = part(extensionId(bundleId, one), expectedEntitlements[one.entitlements], { ...version, CFBundleIdentifier: extensionId(bundleId, one) });
   for (const suffix of helperSuffixes) parts[helper(suffix)] = part(helperId(bundleId, suffix), { ...(/Renderer|GPU/.test(suffix) ? jit : {}), ...extra }, { ...version, CFBundleIdentifier: helperId(bundleId, suffix) });
   for (const path of [chromium, sparkle, sparkle + '/Updater.app', sparkle + '/Autoupdate', 'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp']) parts[path] = part('other');
   return { files: structuredClone(expectedEntitlements), parts, adHoc };
@@ -87,7 +88,7 @@ async function verified(change: (one: Case) => void = () => {}, adHoc = false) {
 
 test('an app that is as it has to be is accepted', async () => {
   const { kind, team, programs } = await verified();
-  assert.deepEqual([kind, team, programs.length], ['release', releaseTeam, 14]);
+  assert.deepEqual([kind, team, programs.length], ['release', releaseTeam, 15]);
   // A rehearsal: signed ad hoc, with a throwaway key.
   assert.equal((await verified(({ parts }) => { parts[''].info!.SUPublicEDKey = throwawayKey().publicKey; }, true)).kind, 'adhoc');
 });
@@ -114,7 +115,7 @@ test('signApp signs nothing if one file of mac/entitlements is wrong, also one t
   const signed = (fake: string) => readFile(join(fake, 'signed'), 'utf8').then((text) => text.trim().split('\n').length, () => 0);
   const good = await write(release(true));
   await signApp(good.app);
-  assert.equal(await signed(good.fake), 14);
+  assert.equal(await signed(good.fake), 15);
   for (const name of Object.keys(expectedEntitlements)) {
     const one = release(true);
     one.files[name] = { ...one.files[name], 'com.apple.security.get-task-allow': true };

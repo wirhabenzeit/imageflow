@@ -2,6 +2,7 @@
 import AppKit
 @testable import ImageFlow
 import ImageFlowAppSupport
+import ImageFlowMacViews
 import ImageFlowUI
 import XCTest
 
@@ -92,11 +93,12 @@ final class WindowRestorationAppTests: AppTestCase {
         one.book.canvasShows.setLayout(grid: true, columns: 3)
         two.book.inspector.setMode(.hidden)
         two.book.assetsPane.set(.compact)
+        XCTAssertTrue(one.book.assetsPane.edge.accessibilityPerformIncrement())
         // Focus Mode passes: the window comes back with the panels of before.
         two.book.toggleFocusMode()
         XCTAssertTrue(two.book.workspace.isFocusMode)
         XCTAssertFalse(one.book.workspace.isFocusMode)
-        let layouts = [BookWindowLayout(modes: PanelModes(sidebar: .compact), canvas: CanvasLayout(isGrid: true, columns: 3)), BookWindowLayout(modes: PanelModes(assets: .compact, inspector: .hidden))]
+        let layouts = [BookWindowLayout(modes: PanelModes(sidebar: .compact), assetsHeight: AssetStripView.stripHeight + PanelEdgeView.step, canvas: CanvasLayout(isGrid: true, columns: 3)), BookWindowLayout(modes: PanelModes(assets: .compact, inspector: .hidden))]
         XCTAssertEqual([one, two].map(\.book.workspace.layout), layouts)
         XCTAssertNotEqual(preferences.layout, usual)
         XCTAssertEqual(preferences.layout, layouts[1], "The next new window opens as the one arranged last")
@@ -114,6 +116,7 @@ final class WindowRestorationAppTests: AppTestCase {
             XCTAssertFalse(book.workspace.isFocusMode)
             XCTAssertEqual([book.sidebar.mode, book.assetsPane.mode, book.inspector.mode], [layout.modes.sidebar, layout.modes.assets, layout.modes.inspector])
             XCTAssertEqual([book.sidebar.model.isCompact, book.assetStrip.compact], [layout.modes.sidebar == .compact, layout.modes.assets == .compact])
+            if let height = layout.assetsHeight { XCTAssertEqual(book.assetStrip.frame.height, height, accuracy: 1) }
             XCTAssertEqual(book.canvas.document.columns, layout.canvas.isGrid ? layout.canvas.columns : 1)
         }
         XCTAssertEqual(preferences.layout, kept, "Opening a window again is no choice for the next one")

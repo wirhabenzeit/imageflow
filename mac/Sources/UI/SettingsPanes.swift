@@ -52,6 +52,19 @@ private struct GeneralPane: View {
             }
             .pickerStyle(.segmented)
         } footer: { Footnote("Pages and PDFs keep the template’s colors.") }
+        if platform.notifiesOfLongWork {
+            Section("Notifications") {
+                Toggle(isOn: Binding { state.choices.notifiesOfLongWork } set: { state.onSetNotifies?($0) }) {
+                    Text(AppSettingsState.noticesTitle)
+                    Text(AppSettingsState.noticesNote)
+                }
+                if state.lacksPermissionForNotices {
+                    LabeledContent { Button(AppSettingsState.allowNoticesTitle) { state.onAllowNotices?() } } label: {
+                        Text(AppSettingsState.noticesRefused).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
         Section { LabeledContent("Version", value: state.version) }
         if platform.supportsSparkleUpdates { UpdatesSection(state: state.updates) }
         if platform.choosesEngine {

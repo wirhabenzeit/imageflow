@@ -7,7 +7,8 @@ import ImageIO
 /// photo file of its own.
 ///
 /// It runs in a sandbox that may read the book and nothing else, with little memory (ThumbnailProvider.swift). So it reads the two files itself, as much of them as a book needs, and
-/// not with the app's modules. What it cannot make sense of it leaves out: a thumbnail reports no errors. ImageFlowAppTests has this file too (ThumbnailRendererAppTests.swift).
+/// not with the app's modules. What it cannot make sense of it leaves out: a thumbnail reports no errors. ImageFlowAppTests has this file too (ThumbnailRendererAppTests.swift),
+/// and so has the extension that shows the pages, for a book whose pages it does not have (Sources/PreviewExtension).
 struct BookThumbnailRenderer {
     /// In points, within what was asked for.
     let size: CGSize
@@ -194,7 +195,7 @@ struct BookThumbnailRenderer {
 
 /// The files of a book, and none that is outside of it: not by `..`, not by an absolute path, and not by a link that leads out. The sandbox would refuse one too, but not where the
 /// tests run.
-private struct BookFolder {
+struct BookFolder {
     private let root: String
     /// A book of a thousand sheets has a tenth of it. JSONSerialization needs several times as much.
     private static let largest = 8 << 20

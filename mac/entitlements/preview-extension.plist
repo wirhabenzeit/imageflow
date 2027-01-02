@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The extension that shows the pages of books in Quick Look. macOS starts none without the sandbox, and lets it read the book it is asked for. The pages are pictures that the app keeps in its caches, those of a
+     release and those of a development build: it may read these two folders besides, and write nowhere. -->
+<plist version="1.0">
+  <dict>
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+    <array>
+      <string>/Library/Caches/ch.wirhabenzeit.imageflow/previews/</string>
+      <string>/Library/Caches/ch.wirhabenzeit.imageflow.native/previews/</string>
+    </array>
+  </dict>
+</plist>

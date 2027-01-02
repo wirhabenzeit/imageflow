@@ -212,6 +212,8 @@ public final class BookWorkspace {
     /// Of the expanded panes; nil for one that has its usual width.
     public var sidebarWidth: CGFloat?
     public var inspectorWidth: CGFloat?
+    /// Of the expanded assets; nil for the usual height.
+    public var assetsHeight: CGFloat?
     public var canvasLayout = CanvasLayout()
 
     public var modes: PanelModes { PanelModes(sidebar: sidebarMode, assets: assetsMode, inspector: inspectorMode) }
@@ -232,7 +234,8 @@ public final class BookWorkspace {
 
     /// How the user has arranged the window, for the next one and for this one when it is opened again. Focus Mode passes: it has the panels as they were before.
     public var layout: BookWindowLayout {
-        BookWindowLayout(modes: isFocusMode ? modesBeforeFocus ?? modes : modes, sidebarWidth: sidebarWidth.map(Double.init), inspectorWidth: inspectorWidth.map(Double.init), canvas: canvasLayout)
+        BookWindowLayout(modes: isFocusMode ? modesBeforeFocus ?? modes : modes, sidebarWidth: sidebarWidth.map(Double.init), inspectorWidth: inspectorWidth.map(Double.init),
+                         assetsHeight: assetsHeight.map(Double.init), canvas: canvasLayout)
     }
 
     // MARK: - What is read anew

@@ -40,20 +40,9 @@ public struct StatusBarContentView: View {
                     .fixedSize()
             }
             .buttonStyle(.plain)
+            .accessibleToggle("Assets", isOn: chrome.assetsVisible) { chrome.onToggleAssets() }
             .help(chrome.assetsTooltip)
-            .accessibilityLabel("Assets")
-            .accessibilityValue(chrome.assetsMode.title)
-            .contextMenu {
-                ForEach(PanelMode.allCases, id: \.self) { mode in
-                    Button { chrome.onChooseAssetsMode(mode) } label: {
-                        if chrome.assetsMode == mode {
-                            Label(mode.title, systemImage: "checkmark")
-                        } else {
-                            Text(mode.title)
-                        }
-                    }
-                }
-            }
+            .contextMenu { AssetsModeMenu(chrome: chrome) }
             .padding(.trailing, 4)
 
             Divider()
@@ -220,5 +209,15 @@ public struct StatusBarContentView: View {
         if badge.errorCount > 0 { return .red }
         if badge.warningCount > 0 || badge.isErrorState { return .orange }
         return .secondary
+    }
+}
+
+struct AssetsModeMenu: View {
+    let chrome: BookChromeState
+    var body: some View {
+        Picker("Assets", selection: Binding { chrome.assetsMode } set: { chrome.onChooseAssetsMode($0) }) {
+            ForEach(PanelMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.inline).labelsHidden()
     }
 }

@@ -88,7 +88,7 @@ private struct PanelDisclosure: DisclosureGroupStyle {
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
                     }
-                    .frame(height: 26)
+                    .frame(minHeight: 26)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

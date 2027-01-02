@@ -25,8 +25,9 @@ public struct AssetViewOptions: Codable, Equatable, Sendable {
     public var showSourceIndicators = true
     /// The marks that the tiles do not show.
     public var hiddenMarks: Set<Mark> = []
-    /// The height the panel was dragged to; nil until then.
-    public var height: Double?
+    /// The height of the panel as the betas of 1.2 kept it, with the book. It is the window's now (`BookWindowLayout.assetsHeight`), and this one is for a window without a height of its
+    /// own. It stays as it is, until the user drags the panel in some window.
+    public private(set) var earlierHeight: Double?
 
     public static let standard = AssetViewOptions()
 
@@ -42,13 +43,16 @@ public struct AssetViewOptions: Codable, Equatable, Sendable {
         showCaptureTime = (try? container.decode(Bool.self, forKey: .showCaptureTime)) ?? false
         showSourceIndicators = (try? container.decode(Bool.self, forKey: .showSourceIndicators)) ?? true
         hiddenMarks = Set(((try? container.decode([String].self, forKey: .hiddenMarks)) ?? []).compactMap(Mark.init))
-        height = try? container.decode(Double.self, forKey: .height)
+        earlierHeight = (try? container.decode(Double.self, forKey: .earlierHeight)).flatMap { $0.isFinite ? $0 : nil }
         // Earlier builds kept the value of a size slider instead, from tiles of 56 pt to 120 pt.
-        if height == nil, let scale = try? decoder.container(keyedBy: Earlier.self).decode(Double.self, forKey: .tileScale), scale.isFinite {
-            height = (44 + 56 + 64 * min(1, max(0, scale))).rounded()
+        if earlierHeight == nil, let scale = try? decoder.container(keyedBy: Earlier.self).decode(Double.self, forKey: .tileScale), scale.isFinite {
+            earlierHeight = (44 + 56 + 64 * min(1, max(0, scale))).rounded()
         }
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case photoSort, textSort, grouping, gapMinutes, showCaptureTime, showSourceIndicators, hiddenMarks, earlierHeight = "height"
+    }
     private enum Earlier: String, CodingKey { case tileScale }
 
     public init() {}

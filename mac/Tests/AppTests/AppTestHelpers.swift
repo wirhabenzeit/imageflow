@@ -269,7 +269,12 @@ struct MenuBar {
 @MainActor
 final class Answers {
     var places: [URL] = [], place: URL?, button = NSApplication.ModalResponse.alertFirstButtonReturn
-    private(set) var openings: [AppPorts.Opening] = [], savings: [AppPorts.Saving] = [], handed: [AppPorts.Handing] = [], alerts: [String] = []
+    private(set) var openings: [AppPorts.Opening] = [], savings: [AppPorts.Saving] = [], handed: [AppPorts.Handing] = [], alerts: [String] = [], printed: [AppPorts.Printing] = []
+    /// How a print ends: nothing is ever printed.
+    var printing = AppPorts.Printed.printed
+    /// Whether macOS would show notifications, whether it was asked to ask, and those that it was given.
+    var allowsNotices = false
+    private(set) var askedForNotices: [Bool] = [], notices: [WorkNotice] = [], noticeIDs: [String] = []
 
     /// Runs `body` with these answers. It waits for what it starts.
     func whileAsked<Result>(_ body: @MainActor () async throws -> Result) async rethrows -> Result {
@@ -290,7 +295,43 @@ final class Answers {
                 alerts.append(alert.messageText)
                 answer(button)
             }
+            ports.showNews = { [self] alert, _ in alerts.append(alert.messageText) }
+            ports.print = { [self] asked, _, ended in
+                printed.append(asked)
+                ended(printing)
+            }
+            ports.mayNotify = { [self] asks, answer in
+                askedForNotices.append(asks)
+                answer(allowsNotices)
+            }
+            ports.notify = { [self] in
+                noticeIDs.append($0)
+                notices.append($1)
+            }
         }, body)
+    }
+}
+
+extension AppTestCase {
+    /// Runs `body` for a user who wants notifications and is in another app, with every job a long one.
+    func away(_ answers: Answers, _ body: @MainActor (WorkNotices) async throws -> Void) async throws {
+        let services = (NSApp.delegate as! DocumentAppDelegate).services, notices = services.windows.notices, before = (notices.now, notices.isInFront, notices.settles)
+        var clock = Date()
+        (notices.now, notices.isInFront, notices.settles) = ({ clock += 90; return clock }, { false }, .milliseconds(50))
+        try services.settings.set(notifiesOfLongWork: true)
+        defer {
+            (notices.now, notices.isInFront, notices.settles) = before
+            try? services.settings.set(notifiesOfLongWork: false)
+        }
+        try await answers.whileAsked { try await body(notices) }
+    }
+    /// Answers the question before a print, once it is there.
+    func answer(_ prints: Bool, toPrintIn book: BookWindowController, _ choose: (ProofOptionsState) -> Void = { _ in }) async throws {
+        func question() -> ProofOptionsState? { book.bookWindow.attachedSheet?.sheetState(ProofOptionsState.self) }
+        try await wait(for: "the question before the print") { question() != nil }
+        let state = try XCTUnwrap(question())
+        choose(state)
+        state.answer(prints)
     }
 }
 

@@ -162,7 +162,7 @@ one of any other tile that tile alone. There is no selecting with a box: ⇧ and
 
 The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files a larger icon. While it is dragged, goes to the compact row or back, or gets another width, what is in the middle
 of the tiles stays there (`AssetStripCentre`): held by the asset, not by a distance, until the user scrolls. A list that is all in view stays at its beginning. The height
-is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetHeaderState`).
+is the window's ([Whose a choice is](documents-and-window.md#whose-a-choice-is)). In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetHeaderState`).
 
 The strip follows edits, changed files and libraries, at most every 0.3 s, or 1 s while previews come. While the template cannot be read, everything that is kept counts as used, and the spreads are numbered.
 
@@ -212,6 +212,19 @@ On a real preview store of 3,801 previews (1 GB, in the system's file cache; App
 For the 1,193 pictures of #614 that is about 1.3 s once and 0.06 s from then on. They take 20 KB each. To measure again:
 `IMAGEFLOW_REAL_PROXIES=<copy of a store> swift test --package-path mac -c release -Xswiftc -enable-testing --filter PicturesMeasurements`.
 
+### Books in the Finder
+
+Two extensions, which macOS starts without the app, each in a sandbox in which it may read the book it is asked for. Neither has a module of the app or starts Chromium.
+
+- **The thumbnail** (`Sources/ThumbnailExtension`) is a cover, drawn from the first photo of the book or from its title.
+- **Quick Look** (`Sources/PreviewExtension`) shows the pages as a PDF, made of the previews that the app keeps between launches (`PreviewCache`), which it may read and nothing more. It finds them by what the cache names them by: the title,
+  the template, the canonical folder path, the book ID in the project when present, and the ID of each sheet. `PreviewExtensionAppTests` holds both to the same names.
+  - A sheet is as it was drawn last. Of a book that changed since, by sync or by an agent, Quick Look may show an older page than the app would.
+  - A sheet without a preview says so on its page. A book without any shows its cover, its title and how much is in it, and that its pages are here once it was open: on another Mac, after the system cleared the caches, and after the book got
+    another title, path, book ID or version of its template.
+  - Finder copies can share a book ID and all sheet IDs. The cache key includes the full path to keep their pages separate. Older caches lack that distinction, so the app rebuilds previews on first open after the upgrade.
+  - It stops after 120 sheets and says how many more there are. Those take about 2 seconds of an M6 Mac and up to 0.4 GB, with previews of 6 MB each.
+
 ### Print and export
 
 `PictureRenditions.print` makes the renditions for print (`-print`) as sharp does for the Electron app: upright, in sRGB, mirrored and
@@ -255,6 +268,11 @@ picture and a revision (`PictureRevisions.printKey`):
 **Export Proof…** (⌥⌘E) prints 1, 4 or 12 spreads to an A4 sheet, for reading. The shared page lays the sheets out (`view=proof`, `view=cover-proof`; `src/proof-sheet.ts`), with photos no
 larger than they show there. `SwiftPages.proof` draws the spreads, then the cover, in one hidden page after the other, and `PrintedBook.bind` puts the cover first. A cover that cannot be drawn is left out, which the
 notice says. The choices are SwiftUI (`ProofOptionsView`) in the accessory view of an `NSSavePanel`, since SwiftUI's `fileExporter` has no place for choices; `ProofChoices` remembers them.
+
+**Print…** (⌘P) is that proof on paper (`BookJobs.printProof`). It asks the same choices in a sheet (`ProofPrintView`), makes the proof as an export does, so all that is typed is in it and a cancel ends it, and hands its PDF to the
+system's print panel with the pages fitted to what the printer can print on (`PrintRun`, an `NSPrintOperation` of PDFKit). The panel has the printer, the copies, the paper and the system's own preview. The PDF is in the window's own folder
+only until it is read. The window says how it ended: printed, cancelled, or why not. The print format of the book is not printed this way: it has bleed and sizes that are for a print service, whose file is the exported PDF.
+What the app asks of the system is a port (`AppPorts.print`), which notes the job in a check and prints nothing; the test of the operation writes it into a file.
 
 **The question before an export with problems** (`ExportQuestionView`, a sheet) and the notice after it have their words from `ExportReport` (`Sources/BookCheck`). Originals that cannot be had are
 one line for each cause. After the export of the content its findings, those about the PDF itself included, are the Book check of that state of the book, with the rows for its panel (`ExportReport.exportCheck`, `CheckPanel`; a text is named after its file there); what the last check said of the cover and of the template's types

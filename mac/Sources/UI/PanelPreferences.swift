@@ -23,15 +23,15 @@ public final class PanelPreferences {
     public var layout: BookWindowLayout {
         get {
             func mode(_ panel: String) -> PanelMode { (object("panels.\(panel).mode") as? String).flatMap(PanelMode.init(rawValue:)) ?? .expanded }
-            func width(_ panel: String) -> Double? { (object("panels.\(panel).size") as? Double).flatMap { $0.isFinite ? $0 : nil } }
+            func size(_ panel: String) -> Double? { (object("panels.\(panel).size") as? Double).flatMap { $0.isFinite ? $0 : nil } }
             return BookWindowLayout(modes: PanelModes(sidebar: mode("sidebar"), assets: mode("assets"), inspector: mode("inspector")),
-                                    sidebarWidth: width("sidebar"), inspectorWidth: width("inspector"),
+                                    sidebarWidth: size("sidebar"), inspectorWidth: size("inspector"), assetsHeight: size("assets"),
                                     canvas: CanvasLayout(isGrid: flag("canvas.grid"), columns: (1...4).first { flag("canvas.columns.\($0)") } ?? 2))
         }
         set {
             for (panel, mode) in [("sidebar", newValue.modes.sidebar), ("assets", newValue.modes.assets), ("inspector", newValue.modes.inspector)] { set(mode.rawValue, "panels.\(panel).mode") }
-            // One without a width has the usual one, and not that of the window before.
-            for (panel, width) in [("sidebar", newValue.sidebarWidth), ("inspector", newValue.inspectorWidth)] { set(width, "panels.\(panel).size") }
+            // One without a size has the usual one, and not that of the window before.
+            for (panel, size) in [("sidebar", newValue.sidebarWidth), ("inspector", newValue.inspectorWidth), ("assets", newValue.assetsHeight)] { set(size, "panels.\(panel).size") }
             set(newValue.canvas.isGrid, "canvas.grid")
             for count in 1...4 { set(count == newValue.canvas.columns, "canvas.columns.\(count)") }
         }

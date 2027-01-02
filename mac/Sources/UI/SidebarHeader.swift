@@ -139,7 +139,7 @@ public struct SpreadsHeader: View {
             }
         }
         .buttonStyle(.borderless)
-        .frame(height: 30)
+        .frame(minHeight: 30)
     }
     private func row(@ViewBuilder _ buttons: () -> some View) -> some View {
         HStack(spacing: 0) {

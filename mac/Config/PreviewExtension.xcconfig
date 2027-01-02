@@ -1,0 +1,31 @@
+// The target ImageFlowPreview, in all configurations: the extension that shows the pages of books in Quick Look (Sources/PreviewExtension), which is in the app's PlugIns folder.
+// It is as the one for the thumbnails (ThumbnailExtension.xcconfig), whose drawing of a cover it has too. Whether it is optimized is as in the app (Debug, Profile and Release.xcconfig).
+
+PRODUCT_NAME = ImageFlowPreview
+WRAPPER_EXTENSION = appex
+// It has to begin with the app's, which the project sets.
+PRODUCT_BUNDLE_IDENTIFIER = $(inherited).preview
+INFOPLIST_FILE = Sources/PreviewExtension/Info.plist
+INFOPLIST_PREPROCESS = NO
+// Signed ad hoc with these, without which macOS does not start it, and without what Xcode adds for its debugger. mac/sign.mjs signs it again for a release.
+CODE_SIGN_ENTITLEMENTS = entitlements/preview-extension.plist
+CODE_SIGNING_ALLOWED = YES
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
+
+MACOSX_DEPLOYMENT_TARGET = 15.0
+SWIFT_VERSION = 6.0
+APPLICATION_EXTENSION_API_ONLY = YES
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+
+// Nothing of the app's: neither Chromium nor Sparkle, and no module of Package.swift.
+SWIFT_OBJC_BRIDGING_HEADER =
+HEADER_SEARCH_PATHS =
+FRAMEWORK_SEARCH_PATHS =
+OTHER_LDFLAGS =
+LD_RUNPATH_SEARCH_PATHS =
+
+// It is within the app alone, whole.
+ENABLE_DEBUG_DYLIB = NO
+SKIP_INSTALL = YES

@@ -10,6 +10,7 @@ What the parts of the app are, and how they work together. How to build, run and
 | [Documents and the window](documents-and-window.md) | Books as documents of the app, the template library, and the window of a book. |
 | [The book store](book-store.md) | How a book is opened, saved and kept whole. |
 | [The rules of a book](document-core.md) | The rules by which a book is read, edited and merged, and the queue that every edit goes through. |
+| [The lists beside the system's own](list-comparison.md) | Why the sidebar and the asset strip place their own tiles, with measurements. |
 | [Sync](sync.md) | The storage that books sync through, the engine, and when books sync. |
 | [Agents](agents.md) | The tools that agents call, and how they reach the app. |
 

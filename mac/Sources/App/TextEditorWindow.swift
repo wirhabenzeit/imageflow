@@ -249,9 +249,11 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
 private final class EditorPanelWindow: NSWindow {
     @objc func undoBook(_ sender: Any?) { undoManager?.undo() }
     @objc func redoBook(_ sender: Any?) { undoManager?.redo() }
+    @objc func findInWindow(_ sender: Any?) { _ = FindRouting.perform(in: self) }
     override func validateMenuItem(_ item: NSMenuItem) -> Bool { offers(item) ?? super.validateMenuItem(item) }
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool { offers(item) ?? super.validateUserInterfaceItem(item) }
     private func offers(_ item: NSValidatedUserInterfaceItem) -> Bool? {
+        if let offers = FindRouting.validate(item, in: self) { return offers }
         let isUndo = item.action == #selector(undoBook(_:))
         guard isUndo || item.action == #selector(redoBook(_:)) else { return nil }
         if (firstResponder as? NSTextView)?.isEditable == false { return false }

@@ -17,7 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { appcast, signAppcast } from '../appcast.mjs';
 import { createMacZip } from '../artifacts.mjs';
-import { buildNumber, bundleId, helperId, helperSuffixes, setKeys, thumbnailExtension, thumbnailExtensionId } from '../identity.mjs';
+import { buildNumber, bundleId, extensionId, extensions, helperId, helperSuffixes, setKeys } from '../identity.mjs';
 import { signApp } from '../sign.mjs';
 import { signUpdate, throwawayKey } from '../update-key.mjs';
 import { launch } from './document-app.mjs';
@@ -60,7 +60,7 @@ async function make(app, version, { args, env }) {
   setKeys(join(app, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: id, SUPublicEDKey: key.publicKey, NSAppTransportSecurity: { NSAllowsLocalNetworking: true }, LSUIElement: true,
     CFBundleDocumentTypes: undefined, UTImportedTypeDeclarations: undefined });
   for (const suffix of helperSuffixes) setKeys(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { ...versions, CFBundleIdentifier: helperId(id, suffix) });
-  setKeys(join(app, 'Contents', thumbnailExtension, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: thumbnailExtensionId(id) });
+  for (const one of extensions) setKeys(join(app, 'Contents', one.path, 'Contents/Info.plist'), { ...versions, CFBundleIdentifier: extensionId(id, one) });
   await writeFile(join(app, 'Contents/Resources/update-fixture.json'), JSON.stringify({ base: base + '/updates', environment: env, arguments: args, state: report }));
   await signApp(app);
 }

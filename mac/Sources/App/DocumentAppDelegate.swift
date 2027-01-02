@@ -44,6 +44,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         controller = BookDocumentController()
         assert(NSDocumentController.shared === controller)
         controller.ports = ports
+        services.windows.notices.start()
         // Also a release build that a check started leaves the windows of the user's app alone.
         controller.restoresBooks = services.isOfUser
         // The books that were open come back with the app, unless the user chose in System Settings that windows are closed with their app.
@@ -74,6 +75,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             }
         }
         sync = AppSync(launch.settings, settings, engine: engine, locations: launch.locations, pictures: pictures, timing: services.syncTiming, compiled: services.caches.compiledTemplates) { [unowned self] in templates }
+        sync.onChange { [notices = services.windows.notices, weak sync] in if let sync { notices.look(at: sync) } }
         sync.start()
         // The status bars of the windows read it.
         agents = AgentAccess(launch.settings, settings, controller) { [unowned self] in templates }
@@ -159,9 +161,12 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     @objc func undoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.undo, sender, ports) }
     @objc func redoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.redo, sender, ports) }
 
+    /// Find… in the windows that are not a book's.
+    @objc func findInWindow(_ sender: Any?) { if !FindRouting.perform(in: NSApp.keyWindow) { ports.beep() } }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(checkForUpdates(_:)) { item.title = updates.state.isReady ? UpdatesState.Command.restart.rawValue : "Check for Updates…" }
-        return UndoRouting.validate(item, UndoRouting.resolve(beside: NSApp.keyWindow)) ?? true
+        return FindRouting.validate(item, in: NSApp.keyWindow) ?? UndoRouting.validate(item, UndoRouting.resolve(beside: NSApp.keyWindow)) ?? true
     }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { sync.remoteNotification(userInfo) }
@@ -171,11 +176,12 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     /// Volumes that report no changes, such as network shares. Nor does Photos tell of access given in System Settings.
     func applicationDidBecomeActive(_ notification: Notification) {
+        services.windows.notices.cameToFront()
         pictures?.checkAccess()
         for document in controller.books { Task { await document.session.checkOutside() } }
     }
 
-    /// The Finder's Print. There is no printing yet, and AppKit would open the book to print it by itself.
+    /// The Finder's Print. A proof is asked for in the window of the book; AppKit would open the book without one, and print by itself.
     func application(_ application: NSApplication, printFiles files: [String], withSettings settings: [NSPrintInfo.AttributeKey: Any],
                      showPrintPanels: Bool) -> NSApplication.PrintReply {
         return .printingCancelled

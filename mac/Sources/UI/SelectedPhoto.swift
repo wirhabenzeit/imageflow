@@ -102,7 +102,7 @@ public struct SelectedPhotoView: View {
                 PanelHeading("Selected photo").layoutPriority(1)
                 if let label = model.state?.selectedPhoto?.label, !label.isEmpty { PanelLabel(label).foregroundStyle(.secondary) }
             }
-            .frame(height: 26)
+            .frame(minHeight: 26)
             .padding(.bottom, -12)
             if let photo = model.state?.selectedPhoto {
                 HStack(spacing: 10) {

@@ -206,6 +206,66 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         XCTAssertFalse(jobs.proofChoices.includesCover)
     }
 
+    /// Nothing is printed here: what would be is taken by `Answers`, and at the end goes through the system's own operation into a file.
+    func testPrintAsksHowAndHandsTheProofToTheSystem() async throws {
+        let (document, book) = try await open(starterBook()), jobs = book.jobs, choices = jobs.proofChoices, bar = menus(book.bookWindow), answers = Answers()
+        defer { jobs.proofChoices = choices }
+        try await wait(for: "a book that can be printed", within: 60) { isLive(book) && jobs.canPrint }
+        let spreads = ids(book).filter { !$0.hasPrefix(".") }.count
+        func left() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: book.directory.path).filter { $0.hasPrefix("print-") } }
+
+        try await answers.whileAsked {
+            try bar.choose("File", "Print…")
+            XCTAssertFalse(try bar.offers("File", "Print…"), "One at a time")
+            try await answer(false, toPrintIn: book)
+            try await wait(for: "the end of it") { jobs.canPrint }
+            XCTAssertEqual(answers.printed.count, 0)
+            XCTAssertEqual(jobs.lastOutcome, "", "Nothing was made")
+
+            try bar.choose("File", "Print…")
+            try await answer(true, toPrintIn: book) { $0.choices.choose(spreadsPerSheet: 12) }
+            try await wait(for: "the print", within: 120) { jobs.printing == nil }
+            XCTAssertEqual([jobs.lastOutcome, answers.printed.first?.title], ["printed", (book.workspace.shownSheets?.info.title ?? "") + " - Proof"])
+            XCTAssertTrue(book.statusText.hasPrefix("Proof printed."), book.statusText)
+            XCTAssertEqual(answers.printed.first?.document.pageCount, 1 + (spreads + 11) / 12)
+            XCTAssertEqual(jobs.proofChoices.spreadsPerSheet, 12, "It is offered again")
+
+            for (ending, outcome, says) in [(AppPorts.Printed.cancelled, "cancelled", "Printing cancelled."), (.failed, "failed:", "Printing failed: ")] {
+                answers.printing = ending
+                jobs.printProof()
+                try await answer(true, toPrintIn: book)
+                try await wait(for: "the end of the print", within: 120) { jobs.printing == nil }
+                XCTAssertTrue(jobs.lastOutcome.hasPrefix(outcome) && book.statusText.hasPrefix(says), jobs.lastOutcome + " " + book.statusText)
+            }
+            XCTAssertEqual(answers.alerts, ["The proof could not be printed"], "Who cancels knows it")
+
+            jobs.printProof()
+            try await answer(true, toPrintIn: book)
+            try await wait(for: "the proof is being made") { jobs.exporting }
+            XCTAssertFalse(jobs.canPrint)
+            book.editing.exports.cancel()
+            try await wait(for: "the end of it", within: 60) { jobs.canPrint }
+            XCTAssertEqual([jobs.lastOutcome, book.statusText], ["cancelled", "Printing cancelled."])
+            XCTAssertEqual(answers.printed.count, 3, "It never came to the system")
+            XCTAssertEqual(try left(), [])
+
+            // The window goes while it asks.
+            jobs.printProof()
+            try await wait(for: "the question") { book.bookWindow.attachedSheet?.sheetState(ProofOptionsState.self) != nil }
+            jobs.end()
+            try await wait(for: "the question is gone") { book.bookWindow.attachedSheet == nil && jobs.printing == nil }
+        }
+
+        let operation = try XCTUnwrap(PrintRun.operation(for: XCTUnwrap(answers.printed.first))), paper = folder.appendingPathComponent("paper.pdf")
+        (operation.showsPrintPanel, operation.showsProgressPanel) = (false, false)
+        operation.printInfo.jobDisposition = .save
+        operation.printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = paper
+        XCTAssertTrue(operation.run())
+        XCTAssertEqual(try pdf(paper).pageCount, answers.printed.first?.document.pageCount)
+        XCTAssertEqual(operation.jobTitle, answers.printed.first?.title)
+        try await close(document)
+    }
+
     func testTheCoverIsAPDFOfItsOwnAndAnExportCanBeCancelled() async throws {
         let (_, book) = try await open(starterBook()), jobs = book.jobs
         // The starter's own is blank.
@@ -214,18 +274,35 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
         try await drawn(book)
         try await wait(for: "a cover that can be exported", within: 60) { isLive(book) && jobs.canExport(cover: true) }
         let cover = folder.appendingPathComponent("cover.pdf")
-        jobs.export(cover: true, to: cover)
-        try await ended(book)
+        let answers = Answers()
+        try await away(answers) { notices in
+            jobs.export(cover: true, to: cover)
+            try await ended(book)
+            XCTAssertEqual(answers.notices, [.pdfSaved])
+            // The user is there, or wants none.
+            notices.isInFront = { true }
+            jobs.export(cover: true, to: cover)
+            try await ended(book)
+            notices.isInFront = { false }
+            try services.settings.set(notifiesOfLongWork: false)
+            jobs.export(cover: true, to: cover)
+            try await ended(book)
+            XCTAssertEqual(answers.notices.count, 1)
+        }
         XCTAssertEqual(jobs.lastOutcome, "saved:" + cover.path)
         let sheet = try pdf(cover)
         XCTAssertEqual(sheet.pageCount, 1)
         XCTAssertTrue(sheet.string?.contains("Our Summer") == true, sheet.string ?? "no text")
 
         let content = folder.appendingPathComponent("content.pdf")
-        jobs.export(to: content)
-        XCTAssertTrue(jobs.exporting)
-        book.editing.exports.cancel()
-        try await ended(book)
+        let cancelled = Answers()
+        try await away(cancelled) { _ in
+            jobs.export(to: content)
+            XCTAssertTrue(jobs.exporting)
+            book.editing.exports.cancel()
+            try await ended(book)
+        }
+        XCTAssertEqual(cancelled.notices, [], "Who cancels knows it")
         XCTAssertEqual(jobs.lastOutcome, "cancelled")
         XCTAssertFalse(FileManager.default.fileExists(atPath: content.path), "Nothing is saved")
         try await wait(for: "another export is offered") { jobs.canExport(cover: false) }
@@ -253,7 +330,13 @@ final class PreviewModeAndExportAppTests: DrawnBookTestCase {
     func testExportAnywaySavesThePDFAndListsItsProblemsInTheBookCheck() async throws {
         let place = try starterBook()
         try shorten(place)
-        let print = folder.appendingPathComponent("print.pdf"), (book, question) = try await asked(aboutThePDF: place, as: print), jobs = book.jobs
+        let print = folder.appendingPathComponent("print.pdf"), answers = Answers()
+        var waiting: (book: BookWindowController, question: ExportQuestionState)?
+        try await away(answers) { _ in
+            waiting = try await asked(aboutThePDF: place, as: print)
+            XCTAssertEqual(answers.notices, [.pdfHasProblems], "The export waits for the user, who is not there")
+        }
+        let (book, question) = try XCTUnwrap(waiting), jobs = book.jobs
         XCTAssertEqual(question.title, "Export PDF with errors?")
         XCTAssertTrue(question.problems.contains("1 photo on 1 spread will print from cached previews."), question.problems)
         question.answer(true)

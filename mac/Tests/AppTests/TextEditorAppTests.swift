@@ -106,13 +106,21 @@ final class TextEditorAppTests: AppTestCase {
         view.endUndoStep()
         XCTAssertEqual(editor.model.status, .edited)
     }
-    private enum Job: String, CaseIterable { case print, proof }
-    /// The words of the PDF, or nil if none was saved.
+    private enum Job: String, CaseIterable { case print, proof, paper }
+    /// The words of the PDF, or of what would be printed, or nil if there was none.
     private func export(_ job: Job, _ book: BookWindowController) async throws -> String? {
         let place = folder.appendingPathComponent(job.rawValue + "-" + UUID().uuidString + ".pdf")
         switch job {
         case .print: book.jobs.export(to: place)
         case .proof: book.jobs.exportProof(to: place)
+        case .paper:
+            let answers = Answers()
+            try await answers.whileAsked {
+                book.jobs.printProof()
+                try await answer(true, toPrintIn: book)
+                try await wait(for: "the end of the print", within: 180) { book.jobs.printing == nil }
+            }
+            return answers.printed.first?.document.string
         }
         try await wait(for: "the end of the export", within: 180) { !book.jobs.exporting && !book.jobs.lastOutcome.isEmpty }
         XCTAssertEqual(book.jobs.lastOutcome.hasPrefix("saved:"), FileManager.default.fileExists(atPath: place.path), book.jobs.lastOutcome)
@@ -125,7 +133,7 @@ final class TextEditorAppTests: AppTestCase {
 
     func testAnExportAndACheckHaveWhatIsStillTypedInATextWindow() async throws {
         let (document, book, editor, file) = try await openNotebook()
-        for (job, word) in zip(Job.allCases, ["Zanzibar", "Timbuktu"]) {
+        for (job, word) in zip(Job.allCases, ["Zanzibar", "Timbuktu", "Kathmandu"]) {
             try typeInNotebook(word, editor)
             let words = try await export(job, book)
             XCTAssertEqual(words?.contains(word), true, "\(job): \(book.jobs.lastOutcome)")
@@ -136,7 +144,7 @@ final class TextEditorAppTests: AppTestCase {
         XCTAssertEqual(editor.model.status, .saved)
         XCTAssertEqual(book.editing.checks.report?.state, "ready")
         try await save(document)
-        XCTAssertTrue(try onDisk(file).contains("Zanzibar. Timbuktu. Samarkand. The red"))
+        XCTAssertTrue(try onDisk(file).contains("Zanzibar. Timbuktu. Kathmandu. Samarkand. The red"))
     }
 
     func testAJobNamesATextWithAnotherVersionOutsideAndTouchesNeither() async throws {

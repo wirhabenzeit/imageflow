@@ -51,6 +51,7 @@ private struct AssetTileButton: View {
             #endif
             .accessibilityIdentifier("assets.\(tile.id.kind.rawValue).\(tile.index)")
             .accessibilityAction { model.click(tile.id.id) }
+            .accessibilityAction(named: tile.content.isSelected ? "Remove from Selection" : "Add to Selection") { model.click(tile.id.id, .toggles) }
     }
 
     private var clicks: some Gesture {
@@ -95,5 +96,9 @@ private struct AssetRunHeading: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // VoiceOver goes from one group to the next by their headings.
+        .accessibilityRemoveTraits(.isButton)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityHint("Selects the photos of this group.")
     }
 }

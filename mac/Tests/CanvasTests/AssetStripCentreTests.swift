@@ -101,7 +101,7 @@ final class AssetStripCentreTests: XCTestCase {
                 resize(strip, width: width, height: AssetStripView.compactHeight)
                 strip.compact = false
                 for height in steps + [AssetStripView.stripHeight, 500] {
-                    strip.setPanelHeight(height, isOver: false)
+                    strip.tiles.holdCentre()
                     resize(strip, width: width, height: height)
                     XCTAssertEqual(strip.scrolledBy, 0, "\(count) photos at \(height)")
                 }
@@ -121,7 +121,7 @@ final class AssetStripCentreTests: XCTestCase {
             defer { other.close() }
             XCTAssertEqual(strip.scrolledBy, 0)
             let middle = strip.centreID
-            strip.setPanelHeight(400, isOver: false)
+            strip.tiles.holdCentre()
             resize(strip, width: width, height: 400)
             if fits { XCTAssertEqual(strip.scrolledBy, 0) } else { XCTAssertEqual(strip.centreID, middle); XCTAssertGreaterThan(strip.scrolledBy, 0) }
         }

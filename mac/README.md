@@ -91,6 +91,7 @@ SDKROOT="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" bas
   | `ImageFlow` | the app. It has `Sources/App` and `Sources/Editor` as folders, so a new file there needs no change of the project |
   | `ImageFlow Helper`, `… (GPU)`, `… (Renderer)`, `… (Plugin)`, `… (Alerts)` | the five apps that Chromium runs its processes in. They are one program, of the library target `ImageFlowCEFHelper` (`Sources/Editor/CEF/Helper.mm`), and differ in their name and ID (`Config/CEFHelper.xcconfig`) |
   | `ImageFlowThumbnail` | the sandboxed Quick Look extension (`Sources/ThumbnailExtension`), in `Contents/PlugIns` |
+  | `ImageFlowPreview` | the one that shows the pages of a book in Quick Look (`Sources/PreviewExtension`), there too |
   | `ImageFlowAgentHelper` | the program that agents start: the package `AgentHelper`, which SwiftPM builds on its own, so that the app's package has none of its dependencies |
   | `Prepare` | CEF and Sparkle, with the parts of them that the app gets, and whether the generated sources are up to date |
 - **The bundle.** `mac/Info.plist` is the property list, with the documents. What the app gets as it is, the project copies: frameworks, helper apps, icons, the plug-in for Lightroom, the skills. What Node or a shell has to make are script phases, each with one step of `mac/bundle.sh`: the pages, the compiler and type checker of templates, the templates of New Book, the licences.

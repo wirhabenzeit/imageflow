@@ -35,12 +35,22 @@ final class BookWindowLayoutTests: XCTestCase {
         store.set(true, forKey: "canvas.columns.4")
         let layout = BookWindowLayout(modes: PanelModes(sidebar: .compact), inspectorWidth: 250, canvas: CanvasLayout(isGrid: true, columns: 4))
         XCTAssertEqual(preferences.layout, layout)
-        let next = BookWindowLayout(modes: PanelModes(assets: .hidden), sidebarWidth: 300, inspectorWidth: 250, canvas: CanvasLayout(columns: 1))
+        let next = BookWindowLayout(modes: PanelModes(assets: .hidden), sidebarWidth: 300, inspectorWidth: 250, assetsHeight: 240, canvas: CanvasLayout(columns: 1))
         preferences.layout = next
         XCTAssertEqual(preferences.layout, next)
-        // The usual widths are a choice as well: nothing of the window before stays.
+        // The usual sizes are a choice as well: nothing of the window before stays.
         preferences.layout = BookWindowLayout()
         XCTAssertEqual(preferences.layout, BookWindowLayout())
+    }
+
+    /// From nothing by the rail and the least height to as much as it is given, and back.
+    func testTheEdgeOfThePanelMovesByStepsWithoutAPointer() {
+        func steps(_ up: Bool, from start: CGFloat, _ count: Int) -> [CGFloat] {
+            (0..<count).reduce(into: [start]) { places, _ in places.append(PanelMode.stepped(from: places.last!, up: up, by: 20, minimum: 126, compact: 72)) }
+        }
+        XCTAssertEqual(steps(true, from: 0, 4), [0, 72, 126, 146, 166])
+        XCTAssertEqual(steps(false, from: 150, 5), [150, 130, 126, 72, 0, 0])
+        XCTAssertEqual(steps(true, from: 125.5, 1).last, 145.5, "a place that the layout has rounded")
     }
 
     /// Two apps, or tests, in one process: neither hears of what the other chose, and one without defaults leaves the user's alone.
@@ -72,8 +82,11 @@ final class BookWindowLayoutTests: XCTestCase {
     }
 
     func testALayoutIsReadAsItWasWrittenAndWithinItsLimits() throws {
-        let layout = BookWindowLayout(modes: PanelModes(assets: .compact), sidebarWidth: 301, canvas: CanvasLayout(isGrid: true, columns: 4))
+        let layout = BookWindowLayout(modes: PanelModes(assets: .compact), sidebarWidth: 301, assetsHeight: 222, canvas: CanvasLayout(isGrid: true, columns: 4))
         XCTAssertEqual(try JSONDecoder().decode(BookWindowLayout.self, from: JSONEncoder().encode(layout)), layout)
+        // As macOS has it of a window from before the height of the assets was in it.
+        let before = try JSONDecoder().decode(BookWindowLayout.self, from: Data(#"{"modes":{"sidebar":"compact","assets":"expanded","inspector":"hidden"},"inspectorWidth":300,"canvas":{"isGrid":false,"columns":2}}"#.utf8))
+        XCTAssertEqual(before, BookWindowLayout(modes: PanelModes(sidebar: .compact, inspector: .hidden), inspectorWidth: 300))
         XCTAssertEqual(try JSONDecoder().decode(CanvasLayout.self, from: Data(#"{"isGrid":true,"columns":0}"#.utf8)).columns, 1)
     }
 

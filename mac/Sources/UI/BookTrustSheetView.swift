@@ -33,7 +33,7 @@ public struct BookTrustSheetView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "network.badge.shield.half.filled")
-                    .font(.system(size: 28))
+                    .font(.largeTitle)
                     .foregroundStyle(.tint)
                     .padding(.top, 2)
 

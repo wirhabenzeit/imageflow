@@ -37,12 +37,15 @@ final class BookDocumentWindow: NSWindow {
     @objc func undoBook(_ sender: Any?) { if let book { UndoRouting.resolve(in: self).perform(.undo, sender, book.ports) } }
     @objc func redoBook(_ sender: Any?) { if let book { UndoRouting.resolve(in: self).perform(.redo, sender, book.ports) } }
 
+    /// Edit › Find › Find…
+    @objc func findInWindow(_ sender: Any?) { if !FindRouting.perform(in: self) { book?.ports.beep() } }
+
     /// Edit › Delete without a text: the spread that is selected in the list. A text, and the page, take the command before the window.
     @objc func delete(_ sender: Any?) { book?.deleteSelectedSpread() }
     private func offersDelete() -> Bool { book.map { $0.sidebar.hasFocus && $0.allows(.delete) } ?? false }
 
     private func offers(_ item: NSValidatedUserInterfaceItem) -> Bool? {
-        item.action == #selector(delete(_:)) ? offersDelete() : UndoRouting.validate(item, UndoRouting.resolve(in: self))
+        item.action == #selector(delete(_:)) ? offersDelete() : FindRouting.validate(item, in: self) ?? UndoRouting.validate(item, UndoRouting.resolve(in: self))
     }
     override func validateMenuItem(_ item: NSMenuItem) -> Bool { offers(item) ?? super.validateMenuItem(item) }
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool { offers(item) ?? super.validateUserInterfaceItem(item) }
