@@ -1,14 +1,13 @@
 # Setup
 
-Use Node.js 22.20+ or 24.12+ on macOS.
+You need a Mac with Xcode 26.6 or later, and Node.js 22.20+ or 24.12+. The app needs macOS 15 or later and no Node to run. Node is for the build and the tests: the pages that the app embeds are TypeScript and React.
 
 ```sh
 npm ci
-npm run build        # the type checks, also of the pages the app embeds
-npm run start:mac    # builds the app and opens it with a copy of the Photobook starter
+npm run start:mac    # checks the types, builds the app and opens it with a copy of the Photobook starter
 ```
 
-The app needs macOS 15 and, to build it, Xcode. [`mac/README.md`](../../mac/README.md) says how to open another book, how to work in Xcode, and how the app is tested, and [How the native app works](native/index.md) how it is built up. After a change in `src/` or `mac/web`, build the app again, which builds its pages too; `npm run build` checks their types.
+[`mac/README.md`](../../mac/README.md) says how to open another book, how to work in Xcode, and how the app is tested, and [How the native app works](native/index.md) how it is built up. After a change in `src/` or `mac/web`, build the app again, which builds its pages too; `npm run build` checks their types.
 
 The built-in sample books share their photographs. The files live once in `sample/shared/photos/`, and each sample's `photos.json` lists only the photos that book uses, with its own titles and captions. A plain `cp` of a sample folder leaves its `photos/` empty: copy those of `sample/shared/photos/` that it lists too, as the checks in `mac/checks` do. To add a photo, put the JPEG in `sample/shared/photos/` (about 6000 px on the long edge, quality 85) and list it in the `photos.json` of the samples that use it.
 
