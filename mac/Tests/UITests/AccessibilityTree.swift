@@ -35,13 +35,20 @@ struct AccessibilityTree {
 
     /// The elements are of a class that only answers the selectors.
     private static func inside(_ parent: NSObject) -> [Element] {
-        (parent.value(forKey: "accessibilityChildren") as? [NSObject] ?? []).flatMap { child in
-            func get(_ key: String) -> Any? { child.value(forKey: key) }
-            func words(_ key: String) -> String { get(key) as? String ?? (get(key) as? NSAttributedString)?.string ?? "" }
-            let label = words("accessibilityLabel").isEmpty ? words("accessibilityTitle") : words("accessibilityLabel")
-            let element = Element(role: get("accessibilityRole") as? String ?? "", label: label, value: get("accessibilityValue").map { "\($0)" }, isSelected: get("accessibilitySelected") as? Bool ?? false,
-                                  isEnabled: get("accessibilityEnabled") as? Bool ?? true, frame: (get("accessibilityFrame") as? NSValue)?.rectValue ?? .zero,
-                                  custom: get("accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? [])
+        guard parent.responds(to: #selector(NSAccessibilityProtocol.accessibilityChildren)) else { return [] }
+        return (parent.value(forKey: "accessibilityChildren") as? [NSObject] ?? []).flatMap { child in
+            // Some attributes (such as `accessibilityTitle` on macOS 26 `SwiftUI.AccessibilityNode`) are absent on certain elements; KVC throws unless guarded by the ObjC selector.
+            func get(_ key: String, _ selector: Selector) -> Any? { child.responds(to: selector) ? child.value(forKey: key) : nil }
+            func words(_ key: String, _ selector: Selector) -> String { get(key, selector) as? String ?? (get(key, selector) as? NSAttributedString)?.string ?? "" }
+            let named = words("accessibilityLabel", #selector(NSAccessibilityProtocol.accessibilityLabel))
+            let label = named.isEmpty ? words("accessibilityTitle", #selector(NSAccessibilityProtocol.accessibilityTitle)) : named
+            let element = Element(role: get("accessibilityRole", #selector(NSAccessibilityProtocol.accessibilityRole)) as? String ?? "",
+                                  label: label,
+                                  value: get("accessibilityValue", #selector(NSAccessibilityProtocol.accessibilityValue)).map { "\($0)" },
+                                  isSelected: get("accessibilitySelected", #selector(NSAccessibilityProtocol.isAccessibilitySelected)) as? Bool ?? false,
+                                  isEnabled: get("accessibilityEnabled", #selector(NSAccessibilityProtocol.isAccessibilityEnabled)) as? Bool ?? true,
+                                  frame: (get("accessibilityFrame", #selector(NSAccessibilityElementProtocol.accessibilityFrame)) as? NSValue)?.rectValue ?? .zero,
+                                  custom: get("accessibilityCustomActions", #selector(NSAccessibilityProtocol.accessibilityCustomActions)) as? [NSAccessibilityCustomAction] ?? [])
             return [element] + inside(child)
         }
     }
