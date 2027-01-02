@@ -133,6 +133,10 @@ private struct SheetTile: View {
         .accessibilityIdentifier("sidebar.sheet.\(tile.index)")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.click(tile.index) }
+        .accessibilityActions {
+            ForEach(sheet.actions, id: \.title) { action in Button(action.title) { model.onAction(action.command, sheet.id) } }
+            if model.selectsSeveral, !sheet.isCover, !isSelected || model.isGroup { Button(isSelected ? "Remove from Selection" : "Add to Selection") { model.click(tile.index, .toggles) } }
+        }
     }
 
     private var words: some View {
@@ -153,7 +157,7 @@ private struct MarkDot: View {
 }
 
 /// The preview of a sheet, or a sign while there is none. A new preview takes the place of the old one once it is decoded, so nothing flashes.
-private struct SheetPicture: View {
+struct SheetPicture: View {
     let item: SheetItem
     var isNear = true, isFolded = false
     @State private var kept: (id: UUID, image: CGImage)?

@@ -48,6 +48,7 @@ public final class SidebarModel {
             guard let self else { return }
             run(.swapPages, on: [list.sheets[index].id])
         }
+        list.onAction = { [weak self] in self?.run($0, on: [$1]) }
     }
 
     public var isCompact: Bool { list.isCompact }
@@ -61,7 +62,7 @@ public final class SidebarModel {
             added = Set(state.ids).subtracting(old)
         }
         self.state = state
-        let sheets = zip(state.rows, items).map { SheetListModel.Sheet(id: $0.id.text, item: $1, pages: $0.pages, name: $0.name, isMovable: $0.isMovable, isSwappable: $0.canSwapPages) }
+        let sheets = zip(state.rows, items).map { SheetListModel.Sheet(id: $0.id.text, item: $1, pages: $0.pages, name: $0.name, isMovable: $0.isMovable, isSwappable: $0.canSwapPages, actions: spoken($0)) }
         if added.count > 1, let shown = workspace.requestedSheetID, added.contains(shown) {
             workspace.select(added)
             added = []
@@ -74,6 +75,11 @@ public final class SidebarModel {
 
     // MARK: - What can be done
 
+    private func spoken(_ row: SheetList.Row) -> [SheetListModel.Action] {
+        let can = row.actions
+        return [("Move Up", .moveUp, can.up), ("Move Down", .moveDown, can.down), ("Move to Start", .moveToStart, can.start), ("Move to End", .moveToEnd, can.end), ("Swap Pages", .swapPages, row.canSwapPages)]
+            .compactMap { (title: String, command: SpreadCommand, isOffered: Bool) in isOffered ? .init(title: title, command: command) : nil }
+    }
     /// With this sheet, or with the selection it is part of.
     private func actions(for index: Int?) -> SheetList.Actions {
         guard let index, list.sheets.indices.contains(index), let own = state?.rows[index].actions else { return .init() }

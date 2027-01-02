@@ -30,13 +30,6 @@ public struct StatusBarContentView: View {
         .background(Color.windowGround)
     }
 
-    var assetsModes: some View {
-        Picker("Assets", selection: Binding { chrome.assetsMode } set: { chrome.onChooseAssetsMode($0) }) {
-            ForEach(PanelMode.allCases, id: \.self) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.inline).labelsHidden()
-    }
-
     private var leading: some View {
         HStack(spacing: 6) {
             Button { chrome.onToggleAssets() } label: {
@@ -49,7 +42,7 @@ public struct StatusBarContentView: View {
             .buttonStyle(.plain)
             .accessibleToggle("Assets", isOn: chrome.assetsVisible) { chrome.onToggleAssets() }
             .help(chrome.assetsTooltip)
-            .contextMenu { assetsModes }
+            .contextMenu { AssetsModeMenu(chrome: chrome) }
             .padding(.trailing, 4)
 
             Divider()
@@ -216,5 +209,15 @@ public struct StatusBarContentView: View {
         if badge.errorCount > 0 { return .red }
         if badge.warningCount > 0 || badge.isErrorState { return .orange }
         return .secondary
+    }
+}
+
+struct AssetsModeMenu: View {
+    let chrome: BookChromeState
+    var body: some View {
+        Picker("Assets", selection: Binding { chrome.assetsMode } set: { chrome.onChooseAssetsMode($0) }) {
+            ForEach(PanelMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.inline).labelsHidden()
     }
 }

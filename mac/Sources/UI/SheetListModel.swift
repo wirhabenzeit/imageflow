@@ -12,9 +12,12 @@ public final class SheetListModel {
         /// The printed pages, and the layout or the title that names it.
         let pages: String, name: String
         let isMovable: Bool, isSwappable: Bool
+        /// What VoiceOver offers for it: all that a drag can do with it alone.
+        var actions: [Action] = []
         var isCover: Bool { id == ".cover" }
         var spoken: String { name.isEmpty ? pages : pages + ", " + name }
     }
+    struct Action { let title: String, command: SpreadCommand }
     /// A sheet whose tile is made.
     struct Made: Identifiable {
         let sheet: Sheet, index: Int, row: SheetListLayout.Row
@@ -55,6 +58,7 @@ public final class SheetListModel {
     @ObservationIgnored var onChoose: (String, Set<String>) -> Void = { _, _ in }
     @ObservationIgnored var onMove: (Int, Int) -> Void = { _, _ in }
     @ObservationIgnored var onSwap: (Int) -> Void = { _ in }
+    @ObservationIgnored var onAction: (SpreadCommand, String) -> Void = { _, _ in }
     /// A sheet is being dragged, or not any more.
     @ObservationIgnored public var onDragging: ((Bool) -> Void)?
 

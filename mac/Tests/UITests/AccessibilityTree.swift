@@ -6,7 +6,10 @@ import SwiftUI
 @MainActor
 struct AccessibilityTree {
     struct Element: Equatable {
-        var role: String, label: String, value: String?, isSelected: Bool, isEnabled: Bool, frame: CGRect, actions: [String]
+        var role: String, label: String, value: String?, isSelected: Bool, isEnabled: Bool, frame: CGRect, custom: [NSAccessibilityCustomAction]
+        var actions: [String] { custom.map(\.name) }
+        /// Does what VoiceOver offers beside the press.
+        func perform(_ action: String) -> Bool { custom.first { $0.name == action }?.handler?() == true }
         /// A toggle's.
         var isOn: Bool { value == "1" }
     }
@@ -38,7 +41,7 @@ struct AccessibilityTree {
             let label = words("accessibilityLabel").isEmpty ? words("accessibilityTitle") : words("accessibilityLabel")
             let element = Element(role: get("accessibilityRole") as? String ?? "", label: label, value: get("accessibilityValue").map { "\($0)" }, isSelected: get("accessibilitySelected") as? Bool ?? false,
                                   isEnabled: get("accessibilityEnabled") as? Bool ?? true, frame: (get("accessibilityFrame") as? NSValue)?.rectValue ?? .zero,
-                                  actions: (get("accessibilityCustomActions") as? [NSAccessibilityCustomAction])?.map(\.name) ?? [])
+                                  custom: get("accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? [])
             return [element] + inside(child)
         }
     }

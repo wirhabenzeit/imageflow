@@ -185,6 +185,7 @@ The rows, their labels, what may be done to each, the choices of *Change Layout*
 
 The whole sidebar is SwiftUI, in `ImageFlowUI`: `SidebarView` has the header, the Book settings and `SheetListView`. `SidebarModel` says what can be done with the sheets, and tells the window. `SheetListModel` has the
 selection, what is in sight and the drag; `SheetListLayout` works out where every sheet is from the shapes of the sheets and the width, so only the tiles in sight are made (with VoiceOver, all).
+It was [compared with the system's `List`](list-comparison.md) on a book of 300 sheets. What takes a drag is also an action for VoiceOver (`SheetListModel.Action`).
 
 - **The drag** is one `DragGesture` on all the sheets, not on a tile: a tile that scrolls away is gone, and its drag with it. It is no drag of the system, as nothing outside the list takes a sheet. On an iPad it
   begins with a long press, since a finger that moves at once scrolls; that compiles, but no app uses it yet.
