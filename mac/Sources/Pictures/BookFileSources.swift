@@ -68,7 +68,8 @@ actor BookFileSources {
     private(set) var states: [String: PictureState] = [:]
     private(set) var documents: [String: LinkedDocument] = [:]
     /// Of which place `documents` says it. None while a file is changing.
-    private var lookedFor: [String: FileSource] = [:]
+    private var lookedFor: [String: FileSource] = [:] { didSet { looks.note() } }
+    private let looks = StateChanges()
     private var modified: [String: Date] = [:]
     /// Where the photos are that were found, by ID.
     private(set) var originals: [String: URL] = [:]
@@ -124,10 +125,9 @@ actor BookFileSources {
     /// Those of these, by key with their path, that were looked for at just that place and cannot be read. What a sync has just brought is looked for within a moment, which is waited
     /// for; one that was not looked for by then is not among them.
     func unreadable(_ linked: [String: String], within limit: Duration = .seconds(1)) async -> Set<String> {
-        let end = ContinuousClock.now + limit
         // A book of the newest format does not say where: that is what this Mac knows, or nothing.
         func place(_ key: String) -> String? { lookedFor[key].map { $0.written ?? $0.path } }
-        while linked.contains(where: { place($0.key) != $0.value }), !isClosed, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = try? await looks.wait(within: limit) { isClosed || !linked.contains { place($0.key) != $0.value } }
         return Set(linked.filter { key, path in place(key) == path && documents[key].map { $0.state != .available } ?? false }.keys)
     }
     func report(_ id: String) -> PictureReport? {
@@ -206,6 +206,7 @@ actor BookFileSources {
     }
     func close() async {
         isClosed = true
+        looks.note()
         watch?.task.cancel()
         watch = nil
         let running = [worker, poll, lookAgain].compactMap { $0 }

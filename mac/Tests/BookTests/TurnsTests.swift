@@ -145,4 +145,27 @@ final class TurnsTests: BookTestCase {
         try await patient.value
         XCTAssertEqual(edits.waiting, 0)
     }
+
+    /// Whoever wants to begin while a synced version is put in place waits for the end of that, and for no longer than they said.
+    func testWhoWantsToBeginAnOpenEditWaitsUntilItCan() async throws {
+        let edits = OpenEdits()
+        try await edits.letGone(by: .now)
+        XCTAssertTrue(edits.hold())
+        XCTAssertThrowsError(try OpenEdit(edits))
+        do { try await edits.letGone(by: .now + .milliseconds(5)); XCTFail("It is held.") } catch { XCTAssertTrue(error is NoAnswer, "\(error)") }
+        let cancelled = Task { try await edits.letGone(by: .now + .seconds(600)) }, patient = Task { try await edits.letGone(by: .now + .seconds(600)) }
+        try await until("both wait") { edits.waitingToBegin == 2 }
+        cancelled.cancel()
+        do { try await cancelled.value; XCTFail("It was cancelled.") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        edits.letGo()
+        try await patient.value
+        XCTAssertEqual(edits.waitingToBegin, 0)
+        try OpenEdit(edits).end()
+
+        XCTAssertTrue(edits.hold())
+        let left = Task { try await edits.letGone(by: .now + .seconds(600)) }
+        try await until("it waits") { edits.waitingToBegin == 1 }
+        edits.giveUp()
+        do { try await left.value; XCTFail("The book is closed.") } catch { XCTAssertEqual(error as? BookError, .closed) }
+    }
 }

@@ -58,7 +58,7 @@ let package = Package(
         .target(name: "ImageFlowSync", dependencies: ["ImageFlowConcurrency", "ImageFlowBook", "ImageFlowBookCore"], path: "Sources/Sync", exclude: ["CloudKit"]),
         .target(name: "ImageFlowSyncCloudKit", dependencies: ["ImageFlowConcurrency", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/Sync/CloudKit"),
         .target(name: "ImageFlowSyncSchedule", dependencies: ["ImageFlowConcurrency", "ImageFlowSync", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures"], path: "Sources/SyncSchedule"),
-        .target(name: "ImageFlowSyncSetup", dependencies: ["ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowBook", "ImageFlowBookCore"], path: "Sources/SyncSetup"),
+        .target(name: "ImageFlowSyncSetup", dependencies: ["ImageFlowConcurrency", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowBook", "ImageFlowBookCore"], path: "Sources/SyncSetup"),
         // File by file: a bundle for iOS with a folder of the name Resources cannot be signed.
         .target(name: "ImageFlowAgents", dependencies: ["ImageFlowBookCore"], path: "Sources/Agents",
             resources: [.copy("Resources/template-api.json")]),

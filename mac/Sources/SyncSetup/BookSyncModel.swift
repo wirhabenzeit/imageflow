@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowConcurrency
 import ImageFlowSync
 import ImageFlowSyncSchedule
 import Observation
@@ -108,8 +109,15 @@ public final class BookSyncModel {
     public var words: SyncWords? { status.flatMap { SyncWords($0, syncs: syncs, place: app.place) } }
     public var offers: SyncOffers { SyncOffers(app.place == nil ? nil : status) }
 
+    /// Returns when the first sync has ended, with what is known of the book in the storage, or after `limit`. Nothing is known before, as of a conflict.
+    public func firstSync(within limit: Duration) async throws {
+        _ = try await statusChanges.wait(within: limit) { if case .notYetKnown? = status?.state { false } else { true } }
+    }
+    @ObservationIgnored private let statusChanges = StateChanges()
+
     private func show(_ next: BookSyncStatus) async {
         status = next
+        statusChanges.note()
         if let syncs = SyncWords.syncs(next.state) { self.syncs = syncs }
         // A version that was put in place is there now, or was given up: what the user has begun meanwhile holds the next one back.
         lookAtWork()
@@ -414,10 +422,10 @@ public final class BookSyncModel {
     public var isHoldingBack: Bool { work != nil }
     /// The same, and returns when it does: a version that is just being put in place is waited for, though not for ever, and only until the task that waits is cancelled.
     public func holdBack() async {
-        let end = Self.now + 10
+        let end = ContinuousClock.now + .seconds(10)
         lookAtWork()
-        while work == nil, window.isUserAtWork, Self.now < end {
-            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        while work == nil, window.isUserAtWork, .now < end {
+            guard (try? await session.mayBeginEdit(by: end)) != nil else { return }
             lookAtWork()
         }
     }

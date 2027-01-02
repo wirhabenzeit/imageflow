@@ -112,6 +112,8 @@ final class OpenEdits: Sendable {
         var waiting: [UUID: FirstAnswer<Void>] = [:]
         /// While a synced version is being put in place none can be begun, and this is what is said: `syncing`, or why it cannot be finished yet.
         var held: BookError?
+        /// Each until that is over, or has given up.
+        var waitingToBegin: [UUID: FirstAnswer<Void>] = [:]
         var whenLetGo: (@Sendable () -> Void)?
     }
     private let state = Mutex(State())
@@ -123,6 +125,8 @@ final class OpenEdits: Sendable {
     var isEmpty: Bool { state.withLock { $0.open.isEmpty } }
     /// How many wait until none is open; for tests.
     var waiting: Int { state.withLock { $0.waiting.count } }
+    /// How many wait until one can be begun; for tests.
+    var waitingToBegin: Int { state.withLock { $0.waitingToBegin.count } }
 
     fileprivate func begin() throws -> UUID {
         let id = UUID()
@@ -143,8 +147,24 @@ final class OpenEdits: Sendable {
     /// It takes longer: whoever wants to begin is told why.
     func stillHeld(_ reason: BookError) { state.withLock { if $0.held != nil { $0.held = reason } } }
     func letGo() {
-        state.withLock { $0.held = nil }
+        let ready = state.withLock { state -> [FirstAnswer<Void>] in
+            state.held = nil
+            defer { state.waitingToBegin = [:] }
+            return Array(state.waitingToBegin.values)
+        }
+        for one in ready { one.end(.success(())) }
         whenLetGo?()
+    }
+    /// Returns when one can be begun. Throws `NoAnswer` at `end`, `CancellationError` at once when the asking task is cancelled, and `closed` with the book.
+    func letGone(by end: ContinuousClock.Instant) async throws {
+        let (id, call) = (UUID(), FirstAnswer<Void>())
+        let isHeld = state.withLock {
+            if $0.held != nil { $0.waitingToBegin[id] = call }
+            return $0.held != nil
+        }
+        guard isHeld else { return }
+        defer { state.withLock { $0.waitingToBegin[id] = nil } }
+        try await FirstAnswer.answer(by: end) { try await call.answer() }
     }
     fileprivate func end(_ id: UUID) {
         let ready = state.withLock { state -> [FirstAnswer<Void>] in
@@ -172,8 +192,8 @@ final class OpenEdits: Sendable {
     }
     func giveUp() {
         let all = state.withLock { state -> [FirstAnswer<Void>] in
-            defer { state.waiting = [:] }
-            return Array(state.waiting.values)
+            defer { (state.waiting, state.waitingToBegin) = ([:], [:]) }
+            return Array(state.waiting.values) + state.waitingToBegin.values
         }
         for one in all { one.end(.failure(BookError.closed)) }
     }

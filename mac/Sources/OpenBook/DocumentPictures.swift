@@ -40,6 +40,7 @@ public final class DocumentPictures {
     private let own: OpenBookPictures
     private var following: [Task<Void, Never>] = []
     private var haveAnswered = false
+    @ObservationIgnored private let answers = StateChanges()
     private var hasLooked = false
 
     /// `facts`: the book's `assets-meta.json` as it is now.
@@ -60,6 +61,7 @@ public final class DocumentPictures {
                     await follow()
                     if !haveAnswered {
                         haveAnswered = true
+                        answers.note()
                         // Its previews are known to be in use now.
                         Task(priority: .background) { await offMain(priority: .background) { libraries.prune() } }
                     }
@@ -147,8 +149,7 @@ public final class DocumentPictures {
 
     /// Returns when the libraries have answered and the files were looked for the first time, or after `limit`: until then the pictures are as the book has them.
     public func firstAnswer(within limit: Duration = .seconds(2)) async {
-        let end = ContinuousClock.now + limit
-        while !haveAnswered, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = try? await answers.wait(within: limit) { haveAnswered }
     }
     public func reports(_ ids: Set<String>? = nil) async -> [String: PictureReport] { await own.reports(ids) }
     /// Every picture as a list shows it.
