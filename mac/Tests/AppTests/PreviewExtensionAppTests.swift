@@ -59,11 +59,18 @@ final class PreviewExtensionAppTests: DrawnBookTestCase {
         let previews = folder.appendingPathComponent("previews"), template = ["id": "photobook", "version": "3.0.0"]
         let project: [String: Any] = ["title": "Senja", "template": template, "cover": [:] as [String: Any], "spreads": [["id": "a"], ["id": "b"], ["id": "c"]]], book = try write(project)
         let cache = PreviewCache(previews, engine: "test", width: 600)
-        let key = PreviewCache.bookKey(title: "Senja", templateID: "photobook", templateVersion: "3.0.0", folderName: "Book.imageflow")
+        let key = PreviewCache.bookKey(title: "Senja", templateID: "photobook", templateVersion: "3.0.0", folder: book, bookID: nil)
         func identity(_ content: String) -> PreviewCache.Identity { .init(bookKey: key, contentKey: content, templateHash: nil) }
         XCTAssertTrue(cache.store(try png([1, 0, 0]), places: nil, index: 0, spread: "a", identity: identity("before")))
         XCTAssertTrue(cache.store(try png([0, 0, 1]), places: nil, index: 2, spread: "c", identity: identity("before")))
         XCTAssertTrue(cache.store(try png([0, 1, 0]), places: nil, index: 0, spread: "a", identity: identity("after")))
+        // A Finder copy elsewhere can have the same name, title, template and sheet IDs, but different pictures.
+        let copy = try write(project, to: "Elsewhere/Book")
+        XCTAssertTrue(try XCTUnwrap(BookPages(book: copy, previews: previews)).sheets.isEmpty, "A copy without previews must not show the original's pages")
+        let replacementID = UUID().uuidString
+        _ = try write(project.merging(["bookId": replacementID]) { $1 })
+        XCTAssertTrue(try XCTUnwrap(BookPages(book: book, previews: previews)).sheets.isEmpty, "A different book at the same path must start without previews")
+        _ = try write(project)
         // One of before that is still there, as of a sheet that is being drawn.
         let older = cache.url(index: 0, spread: "a", identity: identity("before"))
         try png([1, 0, 0]).write(to: older)
@@ -100,7 +107,7 @@ final class PreviewExtensionAppTests: DrawnBookTestCase {
     /// As many as are looked at in a glance, and not so long that Quick Look gives up.
     func testALongBookIsCutAndMadeInTime() throws {
         let previews = folder.appendingPathComponent("previews"), ids = (0..<300).map { "s\($0)" }, book = try write(["title": "Long", "spreads": ids.map { ["id": $0] }])
-        let cache = PreviewCache(previews, engine: "test", width: 2400), key = PreviewCache.bookKey(title: "Long", templateID: "", templateVersion: "", folderName: "Book.imageflow"), picture = try png([0.2, 0.5, 0.7], width: 2400, height: 1600)
+        let cache = PreviewCache(previews, engine: "test", width: 2400), key = PreviewCache.bookKey(title: "Long", templateID: "", templateVersion: "", folder: book, bookID: nil), picture = try png([0.2, 0.5, 0.7], width: 2400, height: 1600)
         for (index, id) in ids.enumerated() { XCTAssertTrue(cache.store(picture, places: nil, index: index, spread: id, identity: .init(bookKey: key, contentKey: "", templateHash: nil))) }
         let pages = try XCTUnwrap(BookPages(book: book, previews: previews)), start = Date(), data = pages.pdf(), took = -start.timeIntervalSinceNow
         print("Quick Look: \(BookPages.most) pages in \(took) s, \(data.count >> 10) KB")

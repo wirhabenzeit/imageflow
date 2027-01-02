@@ -18,8 +18,9 @@ public struct PreviewCache: Sendable {
         public init(bookKey: String, contentKey: String, templateHash: String?) { (self.bookKey, self.contentKey, self.templateHash) = (bookKey, contentKey, templateHash) }
     }
     /// The name of the folder for a book. The extension for Quick Look finds the previews by it, and by what their names begin with (`BookPages` in Sources/PreviewExtension): with another rule here it would show none.
-    public static func bookKey(title: String, templateID: String, templateVersion: String, folderName: String) -> String {
-        hash((try? JSONSerialization.data(withJSONObject: ["title": title, "templateId": templateID, "templateVersion": templateVersion, "folder": folderName], options: [.sortedKeys])) ?? Data())
+    /// Copies can still have the same book ID, and a new book can take the old one's place. Include both in the digest.
+    public static func bookKey(title: String, templateID: String, templateVersion: String, folder: URL, bookID: String?) -> String {
+        hash((try? JSONSerialization.data(withJSONObject: ["title": title, "templateId": templateID, "templateVersion": templateVersion, "folder": folder.resolvingSymlinksInPath().path, "bookId": bookID ?? ""], options: [.sortedKeys])) ?? Data())
     }
 
     let root: URL, engine: String
@@ -35,7 +36,7 @@ public struct PreviewCache: Sendable {
 
     /// The cache identity of a book. Not for the main thread.
     public func identity(of book: PageBook) -> Identity {
-        Identity(bookKey: Self.bookKey(title: book.title, templateID: book.templateID, templateVersion: book.templateVersion, folderName: book.folderName), contentKey: book.contentDigest, templateHash: book.template.hash)
+        Identity(bookKey: Self.bookKey(title: book.title, templateID: book.templateID, templateVersion: book.templateVersion, folder: book.folder, bookID: book.projectBookID), contentKey: book.contentDigest, templateHash: book.template.hash)
     }
 
     public func url(index: Int, spread: String?, identity: Identity) -> URL {

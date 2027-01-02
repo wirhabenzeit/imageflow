@@ -32,7 +32,7 @@ struct BookPages {
         func counted(_ count: Int, _ what: String) -> String? { count > 0 ? "\(count) \(what)\(count == 1 ? "" : "s")" : nil }
         facts = [counted(spreads.count, "spread"), counted(photos, "photo")].compactMap(\.self).joined(separator: " · ")
 
-        let kept = Self.kept(of: project, named: book.lastPathComponent, in: previews)
+        let kept = Self.kept(of: project, at: book, in: previews)
         // A cover is a sheet of its own where the format has one, which only the template knows: without a picture it is left out.
         let found = (kept[".cover"].map { [$0] } ?? []) + spreads.map { kept[$0] }
         sheets = found.contains { $0 != nil } ? found : []
@@ -42,9 +42,10 @@ struct BookPages {
     // MARK: The previews of the app
 
     /// The newest preview of each sheet, by its ID. Of a book that was changed since, a sheet is as it was drawn last.
-    private static func kept(of project: [String: Any], named folder: String, in previews: URL?) -> [String: URL] {
+    private static func kept(of project: [String: Any], at folder: URL, in previews: URL?) -> [String: URL] {
         let template = project["template"] as? [String: Any]
-        let names = ["title": project["title"] as? String ?? "", "templateId": template?["id"] as? String ?? "", "templateVersion": template?["version"] as? String ?? "", "folder": folder]
+        let names = ["title": project["title"] as? String ?? "", "templateId": template?["id"] as? String ?? "", "templateVersion": template?["version"] as? String ?? "",
+                     "folder": folder.resolvingSymlinksInPath().path, "bookId": project["bookId"] as? String ?? ""]
         guard let previews, let key = try? JSONSerialization.data(withJSONObject: names, options: [.sortedKeys]) else { return [:] }
         let place = previews.appendingPathComponent(hash(key), isDirectory: true)
         let files = (try? FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []

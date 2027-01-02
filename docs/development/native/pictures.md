@@ -218,11 +218,11 @@ Two extensions, which macOS starts without the app, each in a sandbox in which i
 
 - **The thumbnail** (`Sources/ThumbnailExtension`) is a cover, drawn from the first photo of the book or from its title.
 - **Quick Look** (`Sources/PreviewExtension`) shows the pages as a PDF, made of the previews that the app keeps between launches (`PreviewCache`), which it may read and nothing more. It finds them by what the cache names them by: the title,
-  the template and the folder of the book, and the ID of each sheet. `PreviewExtensionAppTests` holds both to the same names.
+  the template, the canonical folder path, the book ID in the project when present, and the ID of each sheet. `PreviewExtensionAppTests` holds both to the same names.
   - A sheet is as it was drawn last. Of a book that changed since, by sync or by an agent, Quick Look may show an older page than the app would.
   - A sheet without a preview says so on its page. A book without any shows its cover, its title and how much is in it, and that its pages are here once it was open: on another Mac, after the system cleared the caches, and after the book got
-    another title, folder name or version of its template.
-  - Two books with the same title, folder name and template have the previews in common, as in the app. Sheets go by their IDs, so that shows only between copies of one book.
+    another title, path, book ID or version of its template.
+  - Finder copies can share a book ID and all sheet IDs. The cache key includes the full path to keep their pages separate. Older caches lack that distinction, so the app rebuilds previews on first open after the upgrade.
   - It stops after 120 sheets and says how many more there are. Those take about 2 seconds of an M6 Mac and up to 0.4 GB, with previews of 6 MB each.
 
 ### Print and export
