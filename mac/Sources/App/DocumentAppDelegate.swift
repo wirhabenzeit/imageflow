@@ -159,9 +159,12 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     @objc func undoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.undo, sender, ports) }
     @objc func redoBook(_ sender: Any?) { UndoRouting.resolve(beside: NSApp.keyWindow).perform(.redo, sender, ports) }
 
+    /// Find… in the windows that are not a book's.
+    @objc func findInWindow(_ sender: Any?) { if !FindRouting.perform(in: NSApp.keyWindow) { ports.beep() } }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(checkForUpdates(_:)) { item.title = updates.state.isReady ? UpdatesState.Command.restart.rawValue : "Check for Updates…" }
-        return UndoRouting.validate(item, UndoRouting.resolve(beside: NSApp.keyWindow)) ?? true
+        return FindRouting.validate(item, in: NSApp.keyWindow) ?? UndoRouting.validate(item, UndoRouting.resolve(beside: NSApp.keyWindow)) ?? true
     }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { sync.remoteNotification(userInfo) }

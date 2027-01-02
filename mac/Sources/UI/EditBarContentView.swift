@@ -654,22 +654,13 @@ private struct FormatToggleButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            labelText
-                .frame(minWidth: 22)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .tint(button.active ? .accentColor : nil)
-        .background(
-            button.active
-                ? RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.accentColor.opacity(0.18))
-                : nil
-        )
-        .disabled(button.isDisabled)
-        .help(button.label)
-        .accessibilityLabel(button.label)
-        .accessibilityAddTraits(button.active ? .isSelected : [])
+        // The page answers with what the text has now.
+        Toggle(isOn: Binding { button.active } set: { _ in action() }) { labelText.frame(minWidth: 22) }
+            .toggleStyle(.button)
+            .controlSize(.small)
+            .disabled(button.isDisabled)
+            .help(button.label)
+            .accessibilityLabel(button.label)
     }
 
     private var labelText: Text {

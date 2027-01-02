@@ -70,3 +70,10 @@ extension View {
         #endif
     }
 }
+
+extension View {
+    /// A button that is on or off and draws that itself: for VoiceOver and Voice Control a toggle, with the system's words for its state.
+    func accessibleToggle(_ label: String, isOn: Bool, toggle: @escaping () -> Void) -> some View {
+        accessibilityRepresentation { Toggle(label, isOn: Binding { isOn } set: { _ in toggle() }) }
+    }
+}

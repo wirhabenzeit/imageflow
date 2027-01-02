@@ -162,6 +162,7 @@ public struct ConflictSheetContentView: View {
                 }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func conflictRow(_ conflict: MergeConflict) -> some View {
@@ -224,5 +225,6 @@ public struct ConflictSheetContentView: View {
         .buttonStyle(.plain)
         .help(value)
         .accessibilityLabel(whose + ": " + value)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

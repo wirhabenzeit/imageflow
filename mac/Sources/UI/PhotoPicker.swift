@@ -51,6 +51,7 @@ struct PhotoPicker: View {
                                 Button { choose(choice.id) } label: { PhotoCell(choice: choice, path: thumbnailPath(choice.id), isMarked: choice.id == current) }
                                     .buttonStyle(.plain).disabled(!choice.isEnabled).id(choice.id)
                                     .help(choice.isEnabled ? choice.title : choice.title + " (missing)").accessibilityLabel(choice.title)
+                                    .accessibilityAddTraits(choice.id == current ? .isSelected : [])
                             }
                         }
                         .padding(12)

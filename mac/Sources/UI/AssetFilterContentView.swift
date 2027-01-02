@@ -83,6 +83,7 @@ public struct AssetFilterContentView: View {
                             }
                             .buttonStyle(.plain)
                             .fixedSize()
+                            .accessibleToggle(AssetFilter.sourceTitle(source), isOn: selected) { state.apply { $0.sources.formSymmetricDifference([source]) } }
                         }
                     }
                 }
@@ -101,8 +102,8 @@ public struct AssetFilterContentView: View {
                                     .foregroundStyle(current ? Color.accentColor : filled ? Color.yellow : Color.secondary)
                             }
                             .buttonStyle(.plain)
+                            .accessibleToggle(text, isOn: current) { state.apply { $0.minRating = $0.minRating == value ? 0 : value } }
                             .help(text + " · click again for any rating")
-                            .accessibilityLabel(text)
                         }
                         if state.filter.minRating == 0 {
                             Text("Any rating")
@@ -147,8 +148,8 @@ public struct AssetFilterContentView: View {
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
+                            .accessibleToggle("\(label.title) label", isOn: selected) { state.apply { $0.colors.formSymmetricDifference([label]) } }
                             .help("\(label.title) label")
-                            .accessibilityLabel("\(label.title) label")
                         }
                     }
                 }

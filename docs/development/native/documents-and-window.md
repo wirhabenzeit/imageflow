@@ -227,7 +227,10 @@ selection, what is in sight and the drag; `SheetListLayout` works out where ever
 The toolbar, the status bar and the panels show what `BookChromeState` and their own models have. Nobody asks for them to be drawn again. The owners of the state are observable (`BookChecks`, `BookExports`, `BookJobs`, `DocumentPictures`, `LivePage`, `PreviewPipeline`, `DocumentSync`, `BookWorkspace`), and `BookWindowController.followState` has one `Follower` for each part, which works
 it out again when something it read has changed. A new part of a bar gets a follower of its own or reads in SwiftUI. What AppKit does not make observable is told where it happens: the zoom (`showZoom`), Undo and Redo of a text that is being typed (`historyChanged`), a question on the window, a presentation, and the sheets on the canvas (`Follower.again`). A follower only shows: work that has to be done when something begins or ends, such as holding back a synced version, is called there (`BookExports.willBegin`, `onChange`).
 
-A command has one selector and one owner. The menu bar finds the owner through `BookWindowController.supplementalTarget`, the toolbar names it, and its `validateMenuItem` says whether it is offered. Undo and Redo go by `UndoRouting`.
+A command has one selector and one owner. The menu bar finds the owner through `BookWindowController.supplementalTarget`, the toolbar names it, and its `validateMenuItem` says whether it is offered. Undo and Redo go by `UndoRouting`. Find… goes by `FindRouting`: a text that has a find bar searches itself, a text on the page keeps its keys, and everywhere else in the window of a book ⌘F is the search field of the assets, also from a field of a panel.
+
+What is chosen, on or off is a state of the control, not a symbol or a colour in its label: a `Toggle` or a `Picker` in a menu, `.toggleStyle(.button)` in a bar, and `accessibleToggle` or the trait `.isSelected` for a control that draws its state itself. `ControlStateTests` reads it as VoiceOver gets it (`AccessibilityTree`).
+The edge above the asset strip is a splitter for VoiceOver (`PanelEdgeView`): it has a value, and is moved by steps, or by the arrow keys where Tab goes to every control.
 
 ### Commands about spreads
 

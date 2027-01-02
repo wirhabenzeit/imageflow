@@ -333,17 +333,18 @@ public final class AssetStripView: NSView, @MainActor QLPreviewPanelDataSource, 
 
     // MARK: - Keyboard
 
+    /// The search field of the header has the keys, with what it says selected.
+    public func focusSearch() {
+        if let field = window?.firstResponder as? NSTextView, field.isDescendant(of: barHost) { return field.selectAll(nil) }
+        headerState.requestSearchFocus()
+    }
+    /// Whether what is typed goes to it.
+    public var isSearching: Bool { (window?.firstResponder as? NSTextView)?.isDescendant(of: barHost) == true }
+
     private func handleKeyDown(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        let characters = event.charactersIgnoringModifiers ?? ""
-        if modifiers == .command || modifiers == [.command, .shift] {
-            switch characters {
-            case "f" where !compact: headerState.requestSearchFocus(); return true
-            default: return false
-            }
-        }
         guard modifiers.isEmpty || modifiers == .shift else { return false }
-        if characters == " " {
+        if event.charactersIgnoringModifiers == " " {
             toggleQuickLook()
             return true
         }

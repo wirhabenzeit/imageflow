@@ -210,7 +210,7 @@ public struct AssetHeaderContentView: View {
     }
 
     @ViewBuilder
-    private var viewMenuItems: some View {
+    var viewMenuItems: some View {
         let sections = state.viewMenuSections()
         ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
             if index > 0 && section.heading == nil {
@@ -229,15 +229,8 @@ public struct AssetHeaderContentView: View {
     @ViewBuilder
     private func sectionButtons(_ items: [AssetViewMenuItem]) -> some View {
         ForEach(items) { item in
-            Button {
-                state.performViewMenuAction(item.action)
-            } label: {
-                if item.isChecked {
-                    Label(item.title, systemImage: "checkmark")
-                } else {
-                    Text(item.title)
-                }
-            }
+            // Not a picker: the choice that is on can be made again, as Custom… for another number.
+            Toggle(item.title, isOn: Binding { item.isChecked } set: { _ in state.performViewMenuAction(item.action) })
         }
     }
 }

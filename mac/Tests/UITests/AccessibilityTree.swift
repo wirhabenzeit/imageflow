@@ -1,0 +1,40 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+
+/// What a SwiftUI view tells VoiceOver, as the system reads it from the view that is laid out. Not what VoiceOver says: that is heard only by listening to it.
+@MainActor
+struct AccessibilityTree {
+    struct Element: Equatable {
+        var role: String, label: String, value: String?, isSelected: Bool, isEnabled: Bool, frame: CGRect, actions: [String]
+        /// A toggle's.
+        var isOn: Bool { value == "1" }
+    }
+    private(set) var elements: [Element] = []
+
+    init(_ view: some View, size: CGSize = CGSize(width: 900, height: 500)) {
+        // SwiftUI has no elements until something asks for them as VoiceOver does.
+        let ask = Selector(("accessibilitySetValue:forAttribute:"))
+        if NSApplication.shared.responds(to: ask) { NSApp.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        window.layoutIfNeeded()
+        let end = Date() + 2
+        repeat { RunLoop.main.run(until: Date() + 0.05); elements = window.contentView.map(Self.inside) ?? [] } while elements.isEmpty && Date() < end
+    }
+    subscript(label: String) -> Element? { elements.first { $0.label == label } }
+
+    /// The elements are of a class that only answers the selectors.
+    private static func inside(_ parent: NSObject) -> [Element] {
+        (parent.value(forKey: "accessibilityChildren") as? [NSObject] ?? []).flatMap { child in
+            func get(_ key: String) -> Any? { child.value(forKey: key) }
+            let label = (get("accessibilityLabel") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? get("accessibilityTitle") as? String ?? ""
+            let element = Element(role: get("accessibilityRole") as? String ?? "", label: label, value: get("accessibilityValue").map { "\($0)" }, isSelected: get("accessibilitySelected") as? Bool ?? false,
+                                  isEnabled: get("accessibilityEnabled") as? Bool ?? true, frame: (get("accessibilityFrame") as? NSValue)?.rectValue ?? .zero,
+                                  actions: (get("accessibilityCustomActions") as? [NSAccessibilityCustomAction])?.map(\.name) ?? [])
+            return [element] + inside(child)
+        }
+    }
+}
+#endif

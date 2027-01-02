@@ -30,6 +30,13 @@ public struct StatusBarContentView: View {
         .background(Color.windowGround)
     }
 
+    var assetsModes: some View {
+        Picker("Assets", selection: Binding { chrome.assetsMode } set: { chrome.onChooseAssetsMode($0) }) {
+            ForEach(PanelMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.inline).labelsHidden()
+    }
+
     private var leading: some View {
         HStack(spacing: 6) {
             Button { chrome.onToggleAssets() } label: {
@@ -40,20 +47,9 @@ public struct StatusBarContentView: View {
                     .fixedSize()
             }
             .buttonStyle(.plain)
+            .accessibleToggle("Assets", isOn: chrome.assetsVisible) { chrome.onToggleAssets() }
             .help(chrome.assetsTooltip)
-            .accessibilityLabel("Assets")
-            .accessibilityValue(chrome.assetsMode.title)
-            .contextMenu {
-                ForEach(PanelMode.allCases, id: \.self) { mode in
-                    Button { chrome.onChooseAssetsMode(mode) } label: {
-                        if chrome.assetsMode == mode {
-                            Label(mode.title, systemImage: "checkmark")
-                        } else {
-                            Text(mode.title)
-                        }
-                    }
-                }
-            }
+            .contextMenu { assetsModes }
             .padding(.trailing, 4)
 
             Divider()

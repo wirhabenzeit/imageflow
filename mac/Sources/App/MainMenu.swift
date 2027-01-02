@@ -105,11 +105,11 @@ enum MainMenu {
         return edit
     }
 
-    /// Of a text that has a find bar: the window of a text (`MarkdownTextView`).
+    /// Of a text that has a find bar: the window of a text (`MarkdownTextView`). Find… is also the search of the assets (`FindRouting`).
     private static func findMenu() -> NSMenu {
         let menu = NSMenu(title: "Find")
+        add("Find…", #selector(BookDocumentWindow.findInWindow(_:)), "f", to: menu)
         for (title, action, key, modifiers) in [
-            ("Find…", .showFindInterface, "f", .command),
             ("Find and Replace…", .showReplaceInterface, "f", [.command, .option]),
             ("Find Next", .nextMatch, "g", .command),
             ("Find Previous", .previousMatch, "g", [.command, .shift]),
@@ -173,7 +173,7 @@ enum MainMenu {
     private static let spreadCommands: [(title: String, command: SpreadCommand, key: String, modifiers: NSEvent.ModifierFlags)?] = [
         ("New Spread", .newSpread, "n", [.command, .shift]), ("Duplicate Spread", .duplicate, "d", .command), ("Delete Spread", .delete, "", []), nil,
         ("Move Up", .moveUp, "\u{F700}", [.command, .option]), ("Move Down", .moveDown, "\u{F701}", [.command, .option]),
-        ("Move to Start", .moveToStart, "", []), ("Move to End", .moveToEnd, "", []), ("Swap Pages", .swapPages, "", []),
+        ("Move to Start", .moveToStart, "", []), ("Move to End", .moveToEnd, "", []), ("Swap Pages", .swapPages, "s", [.command, .option]),
     ]
 
     private static func makeBookMenu() -> NSMenu {
