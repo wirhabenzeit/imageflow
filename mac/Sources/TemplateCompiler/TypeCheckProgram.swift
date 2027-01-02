@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageFlowTemplateBundles
 
 /// The declarations every template is checked against, all from the app: `imageflow` and the React it gives templates, and TypeScript's own libraries.
 struct TypeDeclarations: Sendable {

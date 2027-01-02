@@ -3,11 +3,16 @@
 
 PRODUCT_NAME = ImageFlowThumbnail
 WRAPPER_EXTENSION = appex
-// It has to begin with the app's, which the project sets. mac/identity.mjs then writes both.
+// It has to begin with the app's, which the project sets.
 PRODUCT_BUNDLE_IDENTIFIER = $(inherited).thumbnail
 INFOPLIST_FILE = Sources/ThumbnailExtension/Info.plist
-// mac/bundle.sh and mac/sign.mjs sign it with these, without which macOS does not start it.
+INFOPLIST_PREPROCESS = NO
+// Signed ad hoc with these, without which macOS does not start it, and without what Xcode adds for its debugger. mac/sign.mjs signs it again for a release.
 CODE_SIGN_ENTITLEMENTS = entitlements/thumbnail-extension.plist
+CODE_SIGNING_ALLOWED = YES
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
 
 MACOSX_DEPLOYMENT_TARGET = 15.0
 SWIFT_VERSION = 6.0
@@ -21,6 +26,6 @@ FRAMEWORK_SEARCH_PATHS =
 OTHER_LDFLAGS =
 LD_RUNPATH_SEARCH_PATHS =
 
-// It has to be whole, as mac/bundle.sh signs only its program, and an archive has it only within the app.
+// It is within the app alone, whole.
 ENABLE_DEBUG_DYLIB = NO
 SKIP_INSTALL = YES

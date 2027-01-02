@@ -108,7 +108,7 @@ export function starterLicences(saved) {
     if (!record?.texts?.length) throw new Error('scripts/notices/starter-vendor.json has no licence text for ' + name + '. Run node scripts/generate-notices.mjs --refresh-vendored.');
     const heading = name + (record.version ? ' ' + record.version : '') + ' (' + record.licence + '), inside the published bundle of ' + inside.join(' and ') +
       (record.note ? '; ' + record.note : '') + '.';
-    // Named as the dependency rebuild names licence files (mac/Sources/TemplateCompiler/NpmTemplatePackages.swift).
+    // Named as the dependency rebuild names licence files (mac/Sources/TemplateCompiler/InstalledTemplatePackages.swift).
     return [name.replace(/\//g, '__') + '.txt', [heading, ...record.texts.map(({ text }) => text)].join('\n\n') + '\n'];
   }));
 }

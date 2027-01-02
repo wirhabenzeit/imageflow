@@ -3,7 +3,7 @@ import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookPages
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// Pages that say of a book what a test tells them to. They are given it as those of a window are, by `PageBook`: `project` is what the code of the pages reads.
 final class TestPage: @unchecked Sendable {

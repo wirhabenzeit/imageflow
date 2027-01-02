@@ -6,7 +6,7 @@ import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowOpenBook
 import ImageFlowPictures
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// What the tools of agents ask about a book's window (`AgentBook`).
 @MainActor

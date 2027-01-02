@@ -1,11 +1,6 @@
 import Foundation
+import ImageFlowSettings
 import Observation
-
-/// Which releases the user gets.
-public enum UpdateChannel: String, CaseIterable, Sendable {
-    case stable, beta
-    public var title: String { rawValue.capitalized }
-}
 
 /// Updates of the app, for Settings, the app menu and the notice (`UpdateState` of the Electron app). The Mac app moves it (mac/Sources/Updates/AppUpdater.swift).
 @MainActor @Observable

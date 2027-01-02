@@ -4,6 +4,7 @@ import ImageFlowBookCore
 import ImageFlowConcurrency
 import ImageFlowPhotosLibrary
 import ImageFlowPictures
+import ImageFlowSettings
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
@@ -122,7 +123,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private func set(appearance: AppAppearance) {
         do { try sync.settings.set(appearance: appearance) } catch { show(error) }
         refresh()
-        appearance.apply()
+        // What was kept, which the next launch will have too, and not what was asked for.
+        state.choices.appearance.apply()
     }
 
     private func set(webKit: Bool) {

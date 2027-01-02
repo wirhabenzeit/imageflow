@@ -6,7 +6,7 @@ import ImageFlowBookCore
 import ImageFlowConcurrency
 import ImageFlowEditing
 import ImageFlowPictures
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 import Synchronization
 
 /// Who calls.

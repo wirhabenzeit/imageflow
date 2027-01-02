@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import ImageFlowTemplateBundles
 @testable import ImageFlowTemplateCompiler
 
 /// What happens when the child process does not do its part. All but the last three run without esbuild.

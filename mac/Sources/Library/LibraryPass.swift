@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import ImageFlowBookCore
 import ImageFlowSync
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// Why the library as a whole does not sync.
 public enum LibrarySyncError: Error, Equatable, LocalizedError {

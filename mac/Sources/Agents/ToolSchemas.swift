@@ -32,7 +32,7 @@ struct ToolSchema: Sendable {
                    description: "List the book history, newest first: a checkpoint per committed save, with what it changed. Look up a lost reply by idempotencyKey after reopening.",
                    isReadOnly: true, arguments: .listBookCheckpoints, result: .listBookCheckpointsResult),
         ToolSchema(name: "rebuild_dependencies", title: "Rebuild template dependencies",
-                   description: "Install the npm packages listed in template/package.json outside the book, in a cache ImageFlow manages, and bundle the ones the template imports into template/vendor/, which is all the book renders. Call it after changing template/package.json or adding a package import; never run npm install in template/. A long install answers state \"installing\": call again until it is \"ready\", then check_book.",
+                   description: "Bundle the npm packages the template imports into template/vendor/, which is all the book renders. Call it after changing template/package.json or adding a package import. ImageFlow installs nothing: a PACKAGES_NOT_INSTALLED error has the command that installs them outside the book. Run it in a shell as given and call again, then check_book. Never run npm install in template/.",
                    isReadOnly: false, arguments: .object(["project": .project]), result: .rebuildDependenciesResult),
         ToolSchema(name: "list_library_templates", title: "List library templates", description: "List built-in and imported templates. Compare their hashes with a book's templateIdentity.",
                    isReadOnly: true, arguments: .object([:]), result: .listLibraryTemplatesResult),

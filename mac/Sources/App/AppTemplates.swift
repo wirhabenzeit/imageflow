@@ -6,6 +6,7 @@ import ImageFlowConcurrency
 import ImageFlowLibrary
 import ImageFlowOpenBook
 import ImageFlowSyncSetup
+import ImageFlowTemplateBundles
 import ImageFlowTemplateCompiler
 
 /// The templates that new books are made from: the library beside the app's settings, where the Electron app has it too, with what only the app can do for it: load a template to hear what it

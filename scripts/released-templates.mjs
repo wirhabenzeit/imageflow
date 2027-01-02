@@ -4,7 +4,7 @@
 //   node scripts/released-templates.mjs           adds the current hashes (run when preparing a release)
 //   node scripts/released-templates.mjs --check   fails when a current hash is missing (run by the release workflow)
 //
-// It hashes templates with scripts/template-hash.mjs; the app has the same rule in mac/Sources/TemplateCompiler/TemplateFiles.swift.
+// It hashes templates with scripts/template-hash.mjs; the app has the same rule in mac/Sources/TemplateBundles/TemplateFiles.swift.
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

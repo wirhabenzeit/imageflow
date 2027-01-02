@@ -130,6 +130,7 @@ const sidebar: DefaultTheme.Sidebar = {
         { text: '0018 Native app: Swift session', link: '/decisions/0018-native-app-swift-session' },
         { text: '0019 Book format 8: source locations', link: '/decisions/0019-book-format-8-source-locations' },
         { text: '0020 Sync format 3', link: '/decisions/0020-sync-format-3' },
+        { text: '0021 What is kept where', link: '/decisions/0021-what-is-kept-where' },
       ],
     },
     {

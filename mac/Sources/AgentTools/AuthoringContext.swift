@@ -4,7 +4,7 @@ import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCheck
 import ImageFlowBookCore
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// `get_authoring_context`: what an agent has to know before it edits a template.
 struct AuthoringContext: Sendable {

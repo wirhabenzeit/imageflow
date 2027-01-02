@@ -6,6 +6,7 @@ import ImageFlowAppSupport
 import ImageFlowEditing
 import ImageFlowMacViews
 import ImageFlowOpenBook
+import ImageFlowSettings
 import ImageFlowUI
 import ImageFlowUpdates
 
@@ -96,7 +97,7 @@ final class DocumentTestControl {
             let alerts = NSApp.modalWindow.map { [$0] } ?? sheets
             let wanted = text("title")
             if alerts.contains(where: { $0.sheetState(ConflictSheetState.self)?.press(title: wanted) == true || $0.sheetState(BookTrustState.self)?.press(title: wanted) == true
-                || $0.sheetState(ConversionQuestionState.self)?.press(title: wanted) == true }) {
+                || $0.sheetState(ConversionQuestionState.self)?.press(title: wanted) == true || $0.sheetState(PackageInstallationState.self)?.press(title: wanted) == true }) {
                 break
             }
             guard let button = alerts.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == wanted }) else { throw EditorError("No button " + wanted) }
@@ -268,6 +269,7 @@ final class DocumentTestControl {
                         return ["texts": trust.texts, "buttons": trust.buttonTitles]
                     }
                     if let question = sheet.sheetState(ConversionQuestionState.self) { return ["texts": question.texts, "buttons": question.buttonTitles] }
+                    if let question = sheet.sheetState(PackageInstallationState.self) { return ["texts": question.texts, "buttons": question.buttonTitles] }
                     return ["texts": Self.texts(sheet.contentView), "buttons": Self.buttons(sheet.contentView).map(\.title)]
                 },
             ])

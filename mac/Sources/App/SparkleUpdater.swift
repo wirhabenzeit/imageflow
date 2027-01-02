@@ -1,6 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowConcurrency
+import ImageFlowSettings
 import ImageFlowUI
 import ImageFlowUpdates
 import Sparkle

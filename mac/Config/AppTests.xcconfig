@@ -5,6 +5,7 @@ PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native.tests
 TEST_HOST = $(BUILT_PRODUCTS_DIR)/ImageFlow.app/Contents/MacOS/ImageFlow
 BUNDLE_LOADER = $(TEST_HOST)
 GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_PREPROCESS = NO
 INFOPLIST_FILE =
 LD_RUNPATH_SEARCH_PATHS = @executable_path/../Frameworks @loader_path/../Frameworks
 

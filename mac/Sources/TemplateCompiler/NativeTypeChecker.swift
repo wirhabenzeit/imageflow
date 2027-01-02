@@ -1,5 +1,5 @@
-#if os(macOS)
 import Foundation
+import ImageFlowTemplateBundles
 
 /// Checks types with the native TypeScript compiler, as a child process per check that ends with it. The child is given the whole file system it sees with the
 /// request (`TypeCheckProgram`) and has no other: every way it has to the disk is turned off as well. It starts with an empty environment and writes nothing.
@@ -140,4 +140,3 @@ private final class Server {
         return Data(try child.read(count))
     }
 }
-#endif

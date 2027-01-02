@@ -27,7 +27,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     private var sentPhotos: PictureWatch?
     private(set) var agents: AgentAccess!
     private(set) var sync: AppSync!
-    private(set) lazy var updates = AppUpdates(NativeSettings.ofApp(launch.settings), services.updates)
+    private(set) lazy var updates = AppUpdates(services.settings, services.updates)
     private(set) lazy var settings = SettingsWindow(agents, sync, updates.state, userData: launch.settings, pictures: pictures, isShowingBooksWithWebKit: engine is WebKitEngine, services: services)
     private lazy var synced = SyncedBooks(sync, controller)
     private(set) lazy var syncedBooks = SyncedBooksWindow(synced, services.windows)
@@ -53,7 +53,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     func applicationDidFinishLaunching(_ notification: Notification) {
         LaunchClock.note("app")
         Logs.launch("ImageFlow " + SettingsWindow.version + " starts, macOS " + ProcessInfo.processInfo.operatingSystemVersionString)
-        let settings = NativeSettings.ofApp(launch.settings)
+        let settings = services.settings
         // What the app before this one left on this Mac (#803): the settings and the recent books now, before anything shows them, and the books in the background. This is
         // the only call; a book that has to be seen for its part is settled by its store when it is opened. Disposable copies have nothing of that app.
         let left = LegacyImport(userData: launch.userData, settings: launch.settings, books: launch.locations(for: launch.userData).books), withBooks = launch.copies == nil
@@ -73,16 +73,16 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
                 do { try await pictures.start() } catch { Logs.failed("ImageFlow cannot listen for Lightroom Classic", error) }
             }
         }
-        sync = AppSync(launch.settings, engine: engine, locations: launch.locations, pictures: pictures, timing: services.syncTiming, compiled: services.caches.compiledTemplates) { [unowned self] in templates }
+        sync = AppSync(launch.settings, settings, engine: engine, locations: launch.locations, pictures: pictures, timing: services.syncTiming, compiled: services.caches.compiledTemplates) { [unowned self] in templates }
         sync.start()
         // The status bars of the windows read it.
-        agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
+        agents = AgentAccess(launch.settings, settings, controller) { [unowned self] in templates }
         let work = services.options.work, kept = services.drafts
         // The backups of a copy that goes with the app would never be offered again: they go with it.
         let drafts = { @MainActor in BookDrafts(folder: kept ?? work.appendingPathComponent("documents/" + UUID().uuidString + "/inline-drafts", isDirectory: true)) }
         controller.start(DocumentSetup(engine: engine, work: work, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, windows: services.windows, caches: services.caches,
                                        changesPages: services.changesPages, recents: recents, drafts: drafts))
-        controller.listsInSystem = services.isOfUser
+        if services.isOfUser { controller.listInSystem(recents) }
         controller.onShow = { [weak self] in self?.welcome.close() }
         (RecentsMenu.shared.recents, RecentsMenu.shared.ports) = (recents, ports)
         // macOS has asked before this for the books that were open, and `isOpening` counts them. If none of them opens, Welcome comes when macOS has the last answer.

@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowSettings
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 

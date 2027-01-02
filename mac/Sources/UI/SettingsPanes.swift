@@ -1,4 +1,5 @@
 import ImageFlowLibrary
+import ImageFlowSettings
 import SwiftUI
 #if os(macOS)
 import AppKit

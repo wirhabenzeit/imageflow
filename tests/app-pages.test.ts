@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -51,7 +52,7 @@ test('a development and a release build at the same time each get their own page
 
 /** The sources in a folder of their own, with their own copy of the script, so that a test may change them. Only the packages are those of this checkout. */
 async function project(folder: string) {
-  for (const path of ['src', 'mac/web', 'tsconfig.json', 'package.json', 'package-lock.json']) await cp(resolve(path), join(folder, path), { recursive: true });
+  for (const path of ['src', 'mac/web', 'mac/dependencies.mjs', 'tsconfig.json', 'package.json', 'package-lock.json']) await cp(resolve(path), join(folder, path), { recursive: true });
   await symlink(resolve('node_modules'), join(folder, 'node_modules'));
   const own = await import(pathToFileURL(join(folder, 'mac/web/build.mjs')).href) as { buildPages: typeof buildPages }, out = join(folder, 'out/editor');
   const text = async () => (await Promise.all((await readdir(out, { recursive: true })).filter((name) => name.endsWith('.js')).map((name) => readFile(join(out, name), 'utf8')))).join('\n');
@@ -94,6 +95,16 @@ const done = ${JSON.stringify(join(folder, 'saved'))};
     await writeFile(value, "export const value = 'third-value';\n");
     assert.equal(await build(), true, 'and a later change counts too');
     assert.ok((await text()).includes('third-value'));
+
+    // In a build of the app Xcode asks no second time, as it takes what a file is after the script for what it was made from. So the script does it itself, and says what it read.
+    await writeFile(value, "export const value = 'first-value';\n");
+    await rm(join(folder, 'saved'));
+    const other = join(folder, 'other/editor'), list = join(folder, 'other/pages.d');
+    execFileSync(process.execPath, [join(folder, 'mac/web/build.mjs'), '--out', other, '--dependencies', list]);
+    const made = (await Promise.all((await readdir(join(other, 'assets'))).filter((name) => name.endsWith('.js')).map((name) => readFile(join(other, 'assets', name), 'utf8')))).join('\n');
+    assert.ok(made.includes('second-value') && !made.includes('first-value'));
+    const files = (await readFile(list, 'utf8')).split(' \\\n  ');
+    for (const path of [value, join(folder, 'src'), join(folder, 'mac/web/render.ts'), join(folder, 'package.json')]) assert.ok(files.includes(path), path);
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 

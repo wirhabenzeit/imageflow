@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowTemplateBundles
 
 /// A value as esbuild's service and its host exchange them. The format is esbuild's own (`encodePacket` and `decodePacket`
 /// in its lib/main.js) and belongs to one version of it.

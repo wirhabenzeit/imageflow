@@ -6,7 +6,7 @@ import XCTest
 import ImageFlowBookCore
 @testable import ImageFlowBookPages
 @testable import ImageFlowPictures
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 final class BookPagesTests: XCTestCase {
     private var folder: URL!

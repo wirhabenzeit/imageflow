@@ -1,5 +1,5 @@
 import XCTest
-@testable import ImageFlowTemplateCompiler
+@testable import ImageFlowTemplateBundles
 
 final class TemplateBundleCacheTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")

@@ -1,5 +1,5 @@
 import ImageFlowLibrary
-import ImageFlowSyncSetup
+import ImageFlowSettings
 import ImageFlowUI
 import XCTest
 @testable import ImageFlowLegacyImport

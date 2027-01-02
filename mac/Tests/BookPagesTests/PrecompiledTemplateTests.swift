@@ -1,7 +1,7 @@
 import XCTest
 import ImageFlowBook
 import ImageFlowBookPages
-@testable import ImageFlowTemplateCompiler
+@testable import ImageFlowTemplateBundles
 
 /// An open book whose template was compiled elsewhere.
 final class PrecompiledTemplateTests: XCTestCase {

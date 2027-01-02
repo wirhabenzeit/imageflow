@@ -2,12 +2,12 @@
 // and `npm run test:pr` (scripts/local-mac-tests.mjs) all run it. The `test:mac:*` commands of package.json run single parts of it by hand.
 //
 //   node scripts/mac-suites.mjs swift      the Swift packages, and that the app and its in-app tests compile. Leaves .build/mac/ImageFlow.app and, but on a hosted Mac, the release build
-//   node scripts/mac-suites.mjs nightly    what a pull request leaves out: the Swift tests with nothing skipped, and the in-app tests
+//   node scripts/mac-suites.mjs nightly    what a pull request leaves out: the Swift tests with nothing skipped, whether an archive of Xcode is the release build, and the in-app tests
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const xcodebuild = (plan, action) => `xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ${plan} -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/xcode/development CODE_SIGNING_ALLOWED=NO ${action}`;
+const xcodebuild = (plan, action) => `xcodebuild -project mac/ImageFlow.xcodeproj -scheme ImageFlow -testPlan ${plan} -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/xcode/development ${action}`;
 
 /** `minutes`: after which `npm run test:pr` gives a suite up. On a hosted Mac the time limit of the job does that. `nightly`: not one that `npm run test:pr` runs. */
 export const suites = {
@@ -31,6 +31,11 @@ export const suites = {
     'TEST_RUNNER_IMAGEFLOW_FULL_TESTS=1 ' + xcodebuild('ImageFlow', 'test'),
     'node mac/check-ios.mjs',
     'swift test --package-path mac/AgentHelper',
+    // The app as users get it, as the script makes it and as an archive of Xcode, which is to be the same one, and the checks of a release on the archive. A version commit runs them on
+    // the other one.
+    'bash mac/build.sh',
+    'node mac/checks/archive.mjs',
+    'node mac/checks/release.mjs --built .build/mac-archive/ImageFlow.app',
     // Last: they start the app, which the other steps do not need.
     xcodebuild('ImageFlowApp', '-maximum-parallel-testing-workers 4 test'),
   ] },

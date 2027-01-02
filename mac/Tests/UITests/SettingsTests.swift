@@ -1,3 +1,4 @@
+import ImageFlowSettings
 import ImageFlowSyncSetup
 import ImageFlowUIChecks
 import XCTest

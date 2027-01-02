@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+@testable import ImageFlowTemplateBundles
 @testable import ImageFlowTemplateCompiler
 import XCTest
 

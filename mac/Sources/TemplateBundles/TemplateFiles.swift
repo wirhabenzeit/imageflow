@@ -108,14 +108,14 @@ public struct TemplateSnapshot: TemplateFiles {
         return found
     }
 
-    static func realPath(_ path: String) -> String? {
+    package static func realPath(_ path: String) -> String? {
         guard let real = realpath(path, nil) else { return nil }
         defer { free(real) }
         return String(cString: real)
     }
 }
 
-func isLeftOut(_ name: some StringProtocol) -> Bool { name == "node_modules" || name.utf8.first == UInt8(ascii: ".") }
+package func isLeftOut(_ name: some StringProtocol) -> Bool { name == "node_modules" || name.utf8.first == UInt8(ascii: ".") }
 /// The order of JavaScript's `sort()`.
-func utf16Precedes(_ a: String, _ b: String) -> Bool { a.utf16.lexicographicallyPrecedes(b.utf16) }
-func hexadecimal(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
+package func utf16Precedes(_ a: String, _ b: String) -> Bool { a.utf16.lexicographicallyPrecedes(b.utf16) }
+package func hexadecimal(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }

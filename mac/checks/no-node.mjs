@@ -1,10 +1,10 @@
 // The app by itself: copied out of this checkout, with an environment that knows no Node, a copy of the starter book is opened, edited, saved, previewed, checked
-// and exported. Its template is not trusted, so it reaches no site: the maps are missing, and are said to wait for permission; all else is as in a trusted book. Every process the app starts meanwhile is of the app or of macOS, and none has a file of this checkout open.
+// and exported, and its template gets an npm package: the app says how to install it, this check does, and the app bundles it. Its template is not trusted, so it reaches no site: the maps are missing, and are said to wait for permission; all else is as in a trusted book. Every process the app starts meanwhile is of the app or of macOS, and none has a file of this checkout open.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/no-node.mjs    (opens a window; a locked screen is enough)
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -118,6 +118,39 @@ try {
   assert.ok(pdf.length > 50e6, 'its photos are printed from their originals: ' + pdf.length);
   said('the book is exported: ' + (pdf.length / 1e6).toFixed(1) + ' MB');
 
+  // A package with scripts of its own. npm is run here, as the user would in a terminal; the app starts neither it nor a script.
+  const one = join(work, 'one'), ran = join(work, 'ran'), template = join(book, 'template'), install = { cwd: work, stdio: 'pipe' };
+  await mkdir(one);
+  await writeFile(join(one, 'package.json'), JSON.stringify({ name: 'one', version: '1.2.3', main: 'index.js', license: 'MIT', scripts: { preinstall: `touch '${ran}'`, postinstall: `touch '${ran}'` } }));
+  await writeFile(join(one, 'index.js'), 'module.exports = "number one";\n');
+  execFileSync('npm', ['pack', '--ignore-scripts', one], install);
+  const dependencies = { one: 'file:' + join(work, 'one-1.2.3.tgz') };
+  await rm(join(template, 'vendor'), { recursive: true });
+  await rm(join(template, 'package-lock.json'));
+  await writeFile(join(template, 'package.json'), JSON.stringify({ dependencies }));
+  await writeFile(index, "import 'one';\n" + await readFile('docs/examples/minimal.tsx', 'utf8'));
+  const sheet = () => request({ cmd: 'state' }).then(state => state.documents[0]?.sheets.find(({ buttons }) => buttons.includes('Copy Command')));
+  await request({ cmd: 'menu', path: ['Book', 'Template', 'Rebuild Template Dependencies'] });
+  const asked = await until('the question for the packages', sheet), command = asked.texts.find(text => text.startsWith('cd '));
+  assert.match(command, /^cd '.*' && npm install --ignore-scripts /);
+  assert.ok(command.includes(join(work, 'cache') + '/') && !command.includes(book), 'they are installed outside the book: ' + command);
+  await request({ cmd: 'press', title: 'Rebuild' });
+  await until('the question again, as nothing is installed', async () => (await sheet())?.texts.some(text => text.includes('not there yet')));
+  execFileSync('/bin/bash', ['-c', command], install);
+  await request({ cmd: 'press', title: 'Rebuild' });
+  const vendor = JSON.parse(await until('the bundle of the packages', () => readFile(join(template, 'vendor/manifest.json'), 'utf8').catch(() => undefined)));
+  assert.deepEqual([vendor.packages, Object.keys(vendor.modules)], [{ one: '1.2.3' }, ['one']]);
+  assert.ok((await readFile(join(template, 'vendor', vendor.modules.one.js), 'utf8')).includes('number one'));
+  await assert.rejects(access(ran), 'a script of a package has run');
+  await assert.rejects(access(join(template, 'node_modules')));
+  // They would have, had they been asked for.
+  const scripts = join(work, 'scripts');
+  await mkdir(scripts);
+  await writeFile(join(scripts, 'package.json'), JSON.stringify({ dependencies }));
+  execFileSync('npm', ['install', '--no-audit', '--no-fund'], { ...install, cwd: scripts });
+  await access(ran);
+  said('a package is bundled from where its user installed it, and none of its scripts ran');
+
   const pids = look();
   // `lsof` exits with 1 when a process has gone meanwhile.
   let files;
@@ -128,6 +161,7 @@ try {
   const others = [...seen].filter(one => !one.startsWith(app + '/') && !/^\/(usr\/(bin|sbin|libexec)|bin|sbin|System)\//.test(one) && !/^\(.*\)$/.test(one));
   assert.deepEqual(others, []);
   assert.ok(![...seen].some(one => /node|electron/i.test(one.slice(one.startsWith(app) ? app.length : 0))), [...seen].join('\n'));
+  assert.deepEqual([...seen].filter(one => /\/(ba|z|da|k|c|tc)?sh$|\/env$|\/npm$/.test(one)), [], 'the app starts no shell');
   said('nothing but the app and macOS has run: ' + [...new Set([...seen].map(one => basename(one)))].join(', '));
   await request({ cmd: 'quit' });
   assert.ok(await Promise.race([exited.then(() => true), sleep(20_000).then(() => false)]), 'it quits');

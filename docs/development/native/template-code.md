@@ -96,7 +96,7 @@ A template declares the sites it loads maps or data from (`network`, ADR 0006), 
 a trusted one is never asked about again, also not after its template changed.
 
 - **`TemplateGate`** (`Sources/Book/TemplateTrust.swift`, tested without the app) decides from three things: what the template declares, the hash of its files, and the book's record. A trusted book reaches every declared site; a site that is new to it is
-  recorded, and the status bar says "This book’s template now also loads maps or data from …", unless no site was recorded before. A template of ImageFlow's own (`Resources/own-templates.json`, written by `build.sh`) reaches its sites without a
+  recorded, and the status bar says "This book’s template now also loads maps or data from …", unless no site was recorded before. A template of ImageFlow's own (`Resources/own-templates.json`, written by `mac/bundle.sh starters`) reaches its sites without a
   question, but only while it is that template: its book is not trusted for it, and nothing is recorded. Once it is edited the book is asked like any other (Electron's `updateNetwork` keeps the sites). Any other book reaches none, and is asked. While
   the declarations cannot be read, a book reaches nothing, trusted or not.
 - **`BookSites`** (`Sources/OpenBook/`) looks at the opening and whenever the template or what it declares changed, asks with the sheet of `BookTrust.swift`, and writes the answer. The book opens and is drawn without waiting for it. After Not Now the
@@ -129,13 +129,18 @@ What this app cannot draw is `picker-components`. The app says so in the data of
 
 ## Compiling templates in Swift
 
-`Sources/TemplateCompiler/` (target `ImageFlowTemplateCompiler`) makes of a book's template what its pages run: the script and its source map, the styles, the pictures and fonts, the URLs of `assets/`, the
+Two modules, so that an iPad app has no part of a compiler that it could not run:
+
+- `Sources/TemplateBundles/` (`ImageFlowTemplateBundles`) is portable: the files of a template (`TemplateFiles`), the compiled bundle and its file (`TemplateBundle`), the cache of these, the bundles that came with a synced book (`PrecompiledTemplateBundles`), what the
+  app writes for code editors (`AuthoringSDK`), and the interfaces of whoever compiles, checks and bundles packages. Whoever shows a book needs this one alone.
+- `Sources/TemplateCompiler/` (`ImageFlowTemplateCompiler`) is for the Mac only and in no portable product: it fills those interfaces with the esbuild and the TypeScript that the app carries, as child processes. Only the app itself imports it.
+
+The compiler makes of a book's template what its pages run: the script and its source map, the styles, the pictures and fonts, the URLs of `assets/`, the
 picture scopes, the warning about outdated packages, and the template hash. See [The template of an open book](#the-template-of-an-open-book).
 
 - **`TemplateCompiler`** is what a session depends on: `compile(template)` answers a `TemplateBundle`, or throws a `TemplateCompileError` (the template's
   fault: the message and the problems with file, line and column that the Book check shows today) or a `TemplateCompilerFailure` (the compiler gave no
-  answer, which says nothing about the template). Neither knows of esbuild or a process, so an iPad app can fill it with something else;
-  all but `EsbuildTemplateCompiler.swift` compiles for iOS.
+  answer, which says nothing about the template). Neither knows of esbuild or a process, so an iPad app can fill it with something else, or have none and show the bundles it was sent.
 - **`TemplateFiles`** is where the files come from. `TemplateSnapshot` holds them in memory and can read them from a folder.
 - **`TemplateResolver`** decides what an import means: a file of the template, a package saved in `vendor/`, or `imageflow` and React, which the app gives.
   Everything else is refused, with the messages of the Electron app.
@@ -143,7 +148,7 @@ picture scopes, the warning about outdated packages, and the template hash. See 
   memory; it is told of a folder that does not exist, gets an empty environment and writes nothing. After 30 s, or when the task is cancelled, it is killed. If it dies, that compile fails and the
   next one has a new process. No template code runs here.
 
-**The binary** is the one `npm ci` installs (`node_modules/@esbuild/darwin-arm64/bin/esbuild`), which the Electron app ships too. `mac/build.sh` copies it to `Contents/Helpers/esbuild`. Its stdio
+**The binary** is the one `npm ci` installs (`node_modules/@esbuild/darwin-arm64/bin/esbuild`), which the Electron app ships too. `mac/bundle.sh template-tools`, a script phase of the Xcode project, copies it to `Contents/Helpers/esbuild`. Its stdio
 protocol is private to esbuild, so the build stops when its version is not `EsbuildTemplateCompiler.version`, and `tests/mac-template-compiler.test.ts` fails when `package.json` pins another one. That
 test also compares the lists of exports in `HostModules.swift`. A signed app needs the helper signed as nested code before the app: hardened runtime, a timestamp and no entitlements (it needs neither JIT nor
 files). In an app with the App Sandbox it would need `com.apple.security.app-sandbox` and `com.apple.security.inherit`, and nothing else. A packaged app also has to carry esbuild's licence.
@@ -158,7 +163,7 @@ TypeScript in a web view. `TypeCheckProgram` holds the rules: the compiler optio
 `error` as well, its environment is empty and it writes nothing. The names in that file system are made up (`/imageflow-book/template/…`), so a report is the same for every book with the template. It is killed after 15 s, above
 1 GB of memory (looked at every 50 ms) and when the task is cancelled.
 
-**The binary** is `@typescript/typescript-darwin-arm64` (Apache 2.0; 25 MB, arm64 only), an optional dependency whose version and checksum `package-lock.json` has. `mac/build.sh` copies it to `Contents/Helpers/tsc`, and the declarations with
+**The binary** is `@typescript/typescript-darwin-arm64` (Apache 2.0; 25 MB, arm64 only), an optional dependency whose version and checksum `package-lock.json` has. `mac/bundle.sh template-tools` copies it to `Contents/Helpers/tsc`, and the declarations with
 TypeScript's licence and notices to `Contents/Resources/template-types` (5 MB). It does not start without a `lib.d.ts` beside it, though it reads none of it: `Helpers/lib.d.ts` is a link, as a file there would keep the app from being signed. The API belongs to one version: the build stops when it is not `NativeTypeChecker.version`. For another one, run `TypeCheckTests`, which compares its findings with
 those of the Electron app's TypeScript 5.9. In a signed app it needs what esbuild needs; Microsoft's signature and its entitlements are not needed.
 
@@ -183,15 +188,15 @@ Differences from the Electron app, all in what a template hardly does:
 
 ### Rebuilding packages
 
-A template's npm packages are a bundle in the book, `template/vendor/` ([ADR 0006](../../decisions/0006-template-capabilities.md)); a `node_modules` is never read. **Book → Template → Rebuild Template Dependencies** makes it anew; in a book that is open for reading only `BookTemplate.rebuildPackages()` refuses it, whoever asks, before anything is built or written. `TemplatePackages` (`build(for: template)` answers a `PackageBuild`, or throws a `TemplatePackagesFailure`) is as free of processes as
-the other two interfaces; a platform without packages passes none. `NpmTemplatePackages` (macOS) writes the same bytes as the Electron app, so a book that goes back and forth does not change:
+A template's npm packages are a bundle in the book, `template/vendor/` ([ADR 0006](../../decisions/0006-template-capabilities.md)); a `node_modules` is never read. **Book → Template → Rebuild Template Dependencies** makes it anew; in a book that is open for reading only `BookTemplate.rebuildPackages()` refuses it, whoever asks, before anything is built or written. `TemplatePackages` (`build(for: template, installedIn: folder)` answers a `PackageBuild`, or throws a `TemplatePackagesFailure`) is as free of processes as
+the other two interfaces; a platform without packages passes none. `InstalledTemplatePackages` (macOS) fills it:
 
-- **npm** is the user's own (`Npm.Search`): the first `npm` on the app's `PATH`, else in the usual places, version managers first: nvm (`$NVM_DIR` or `~/.nvm`: the default version, else the newest), fnm (`$FNM_DIR` or its usual folders: the default version), Volta, mise and asdf (their
-  shims), then `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `/usr/bin`. Only if none has it is the user's login shell asked for its `PATH` (`$SHELL -lc`, 8 s). That shell is not interactive: what a `.zshrc` does would be done in the name of the app, whose permissions macOS then asks for.
-  It runs `npm install --ignore-scripts --no-audit --no-fund --loglevel=error` with the app's environment, that `PATH`, and `npm_config_update_notifier`, `_fund` and `_audit` off. The registry and credentials are those of the user's npm
-  configuration; an `.npmrc` in the template is not read. After 15 minutes it gets SIGTERM. No script of a package runs.
-- **Where:** `~/Library/Caches/<bundle id>/template-dependencies/<hash of package.json and lockfile>` (in checks `$IMAGEFLOW_PREVIEW_CACHE/template-dependencies`), never in the book. The same packages again need no npm; the last four installations stay. One that
-  runs goes on when the book is closed, and its result is there for the next rebuild.
+- **The app installs nothing** ([#813](https://github.com/wirhabenzeit/imageflow/issues/813)). It neither looks for npm nor starts a shell. `PackageCheckout` makes the folder `~/Library/Caches/<bundle id>/template-dependencies/<hash of package.json and lockfile>/<name>` (in checks
+  `$IMAGEFLOW_PREVIEW_CACHE/template-dependencies`) with the template's `package.json` (its `file:` links made absolute) and lockfile, and throws `.notInstalled` with the command for it: `cd '…' && npm install --ignore-scripts --no-audit --no-fund`. The window shows it in a sheet
+  (`PackageInstallationView`), the agent tool as the error `PACKAGES_NOT_INSTALLED`. Whoever works on the template runs it, and rebuilds again.
+- **When they are there:** npm writes `node_modules/.package-lock.json` last, so without it the install is not done. A folder whose `package.json` somebody changed since is made anew. The key is that of ImageFlow 1.2, whose installations are found again. The last four stay.
+- **A folder of the user's own**, such as a checkout of the template, can be chosen in the sheet. Its `package.json` must list the same packages. TypeScript gets its question as a file beside `node_modules`, which is removed again; else nothing is written there.
+- **What it needs** is `Contents/Helpers/esbuild` and `tsc`, for an installed package is only read: no Node, and no code of a package runs. `mac/checks/no-node.mjs` shows it with a package that has a `postinstall`.
 - **The bundle** is esbuild's, reading the installed packages from the disk. TypeScript's command line says which declarations each import reaches (`PackageTypes`), and `tsconfig.json` is written for code editors.
 - **Into the book:** `BookSession.replaceResources` exchanges `vendor/` and writes `package-lock.json` and `tsconfig.json` in one turn of the session, so all of it is one change: the template is compiled once and the page loads once. The same bundle again
   changes nothing. The template hash covers `vendor/`, and with it the key of the bundle cache.
@@ -200,7 +205,7 @@ the other two interfaces; a platform without packages passes none. `NpmTemplateP
 the other's for old. Both are no part of the book, and opening a book writes neither. [A new book and an exported template](documents-and-window.md#starting-a-book) get the declarations at once. The agent tool `rebuild_dependencies` is this same rebuild.
 Nothing is written through a symbolic link in the book, such as a `.claude/skills` that leads to a shared folder. What was not written, for that or another reason, the window and the tool's `notice` say; the bundle is saved all the same.
 
-The npm of all tests and checks is a script; none asks a registry.
+No test asks a registry: `PackagesTests` put down what npm would have, and `no-node.mjs` runs npm on a package of its own.
 
 ### The template of an open book
 

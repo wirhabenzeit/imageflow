@@ -6,6 +6,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowAppSupport
 import ImageFlowOpenBook
+import ImageFlowSettings
 import ImageFlowSyncSetup
 import Observation
 
@@ -24,8 +25,8 @@ final class AgentAccess {
     /// Why it is on and yet no agent can connect.
     private(set) var problem: String?
 
-    init(_ userData: URL, _ controller: BookDocumentController, templates: @escaping () -> AppTemplates) {
-        settings = NativeSettings.ofApp(userData)
+    init(_ userData: URL, _ settings: NativeSettings, _ controller: BookDocumentController, templates: @escaping () -> AppTemplates) {
+        self.settings = settings
         // Where agents that were connected to the Electron app look, too.
         connectionFile = userData.appendingPathComponent("mcp-connection.json").path
         (self.controller, self.templates) = (controller, templates)

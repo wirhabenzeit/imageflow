@@ -8,7 +8,8 @@
 //
 // What is launched is a copy with an ID of its own, which owns no documents: with ImageFlow's, macOS might take it for the installed app. It has a home folder of its own, too.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/release.mjs
-//        node mac/checks/release.mjs --built        with the release build that is there. One of a rehearsal needs its SPARKLE_ED_PUBLIC_KEY here too, as --signed does
+//        node mac/checks/release.mjs --built [APP]  with the release build that is there, or another one with its debug information beside it, as mac/checks/archive.mjs leaves that of an
+//                                                   archive. One of a rehearsal needs its SPARKLE_ED_PUBLIC_KEY here too, as --signed does
 //        node mac/checks/release.mjs --signed APP   1 and 2 with this app as it is, for one that is signed with a Developer ID, on a Mac without the user's ImageFlow (CI).
 //                                                   Needs no npm package: the job that signs installs none
 import assert from 'node:assert/strict';
@@ -26,6 +27,7 @@ import { builtWith, pinned } from '../../scripts/select-xcode.mjs';
 import { withApp } from './document-app.mjs';
 
 const signed = process.argv[2] === '--signed' ? resolve(process.argv[3]) : undefined;
+const given = process.argv[2] === '--built' && process.argv[3] ? resolve(process.argv[3]) : releaseApp;
 const testId = bundleId + '.release-check';
 const { version } = JSON.parse(await readFile('package.json', 'utf8'));
 const plist = (file) => JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', file], { encoding: 'utf8' }));
@@ -263,15 +265,15 @@ async function runRestoration(app) {
 
 try {
   // With a throwaway key for updates: the owner's is needed only for a release that goes out.
-  const own = signed || process.argv.includes('--built') ? undefined : throwawayKey().publicKey;
+  const own = signed || process.argv[2] === '--built' ? undefined : throwawayKey().publicKey;
   if (own) execFileSync('bash', ['mac/build.sh', '--release'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, SPARKLE_ED_PUBLIC_KEY: own } });
   if (own) assert.notEqual(plist('.build/mac/ImageFlow.app/Contents/Info.plist').SUPublicEDKey, own, 'The development build has the key of this release build');
-  await inspect(signed ?? releaseApp, own ?? updatePublicKey('release'));
+  await inspect(signed ?? given, own ?? updatePublicKey('release'));
   if (signed) {
     printReport(signed, await verifyApp(signed));
     await runRelease(signed);
   } else {
-    const [app, restoreApp, checkable] = await Promise.all([rehearsal(releaseApp, 'release'), rehearsal(releaseApp, 'restore', false, { uiElement: false }), rehearsal(resolve('.build/mac/ImageFlow.app'), 'development', true)]);
+    const [app, restoreApp, checkable] = await Promise.all([rehearsal(given, 'release'), rehearsal(given, 'restore', false, { uiElement: false }), rehearsal(resolve('.build/mac/ImageFlow.app'), 'development', true)]);
     printReport(app, await verifyApp(app));
     // Both have started before one fails: neither is left running.
     const results = await Promise.allSettled([runRelease(app), runRestoration(restoreApp), withApp({ bundle: checkable }, async ({ book, ask, request, until: wait, settled, quit, log }) => {

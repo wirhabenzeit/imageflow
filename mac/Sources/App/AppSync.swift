@@ -5,11 +5,12 @@ import ImageFlowAppSupport
 import ImageFlowConcurrency
 import ImageFlowOpenBook
 import ImageFlowPictures
+import ImageFlowSettings
 import ImageFlowSync
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 import ImageFlowUI
 import Network
 import Observation
@@ -53,8 +54,8 @@ final class AppSync {
         func send(_ signal: SyncSignal) { sender.yield(signal) }
     }
 
-    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping @Sendable (URL) -> BookLocations, pictures: PictureLibraries?, timing: SyncTiming, compiled: PrecompiledTemplateBundles, templates library: @escaping () -> AppTemplates) {
-        (settings, self.locations, signals) = (NativeSettings.ofApp(userData), locations, Signals())
+    init(_ userData: URL, _ settings: NativeSettings, engine: any HiddenPageProviding, locations: @escaping @Sendable (URL) -> BookLocations, pictures: PictureLibraries?, timing: SyncTiming, compiled: PrecompiledTemplateBundles, templates library: @escaping () -> AppTemplates) {
+        (self.settings, self.locations, signals) = (settings, locations, Signals())
         (self.userData, self.pictures, compiledTemplates) = (userData, pictures, compiled)
         setting = settings.sync
         templates = TemplateSync(userData, timing, library: { library().library }, templates: { library().templates })

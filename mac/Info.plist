@@ -16,6 +16,16 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<!-- macOS 26 and later show the layered Icon Composer icon from Assets.car; earlier versions use ImageFlow.icns. -->
+	<key>CFBundleIconFile</key>
+	<string>ImageFlow.icns</string>
+	<key>CFBundleIconName</key>
+	<string>ImageFlow</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.photography</string>
+	<!-- The copyright holder as LICENSE names it. -->
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 the ImageFlow authors</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<!-- The same description the packaged Electron app carried: the app process asks
@@ -23,9 +33,11 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>ImageFlow links photos you pick from Photos and reads them to show and print your books. It never changes your library.</string>
 	<!-- Sparkle, which looks for updates and installs them (mac/Sources/App/SparkleUpdater.swift). It looks every four hours by its own schedule, while the user has that on: the app
-	     tells it so at every start, and it never asks. Feeds and archives count only with the signature of the key in SUPublicEDKey, which mac/identity.mjs adds. There is no way
+	     tells it so at every start, and it never asks. Feeds and archives count only with the signature of the key in SUPublicEDKey, of mac/Config. There is no way
 	     around that: without the interval of 0, a feed that fails for 20 days would be read all the same, and without key rotation being off, a Developer ID would do for an
-	     archive. The feed also has to name this app's ID. mac/sign.mjs holds the app to all of it. -->
+	     archive. The feed also has to name the ID of this app. mac/sign.mjs holds the app to all of it. -->
+	<key>SUPublicEDKey</key>
+	<string>$(IMAGEFLOW_UPDATE_KEY)</string>
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
 	<key>SUScheduledCheckInterval</key>
@@ -48,6 +60,82 @@
 	     update that says so. It goes together with that module; tests/handover-pin.test.ts holds them together. -->
 	<key>ImageFlowLegacyImport</key>
 	<true/>
-	<!-- Which documents the app has is not said here: a development build and a release differ in it, and mac/identity.mjs writes it itself. -->
+	<!-- The documents. A release declares their types as its own (UTExportedTypeDeclarations) and is their Owner. A development build only imports the types, and ranks behind: else a
+	     build of a checkout could be what a book opens in from the Finder. Which of it this is, mac/Config says: the word below is
+	     replaced before Xcode reads this file, as it puts its settings into values alone. -->
+	<key>IMAGEFLOW_TYPE_DECLARATIONS</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>ch.wirhabenzeit.imageflow.book</string>
+			<key>UTTypeDescription</key>
+			<string>ImageFlow Book</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>imageflow</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>ch.wirhabenzeit.imageflow.template</string>
+			<key>UTTypeDescription</key>
+			<string>ImageFlow Template</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>imageflow-template</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>ImageFlow Book</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>$(IMAGEFLOW_HANDLER_RANK)</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>ch.wirhabenzeit.imageflow.book</string>
+			</array>
+			<key>LSTypeIsPackage</key>
+			<true/>
+			<key>CFBundleTypeIconFile</key>
+			<string>ImageFlowBook.icns</string>
+			<key>NSDocumentClass</key>
+			<string>BookDocument</string>
+		</dict>
+		<!-- Opening a template file imports it into the template library. -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>ImageFlow Template</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>$(IMAGEFLOW_HANDLER_RANK)</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>ch.wirhabenzeit.imageflow.template</string>
+			</array>
+			<key>CFBundleTypeIconFile</key>
+			<string>ImageFlowTemplate.icns</string>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -1,7 +1,7 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowConcurrency
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 import Synchronization
 
 /// The compiled template of an open book: compiled when the book opens and whenever a file of `template/` changes, unless the cache has it, or a bundle that was compiled elsewhere
@@ -269,16 +269,17 @@ public actor BookTemplate {
     public var canRebuildPackages: Bool { packages != nil && rebuild == nil && !isEnded && !session.isReadOnly }
 
     /// Makes the saved bundle of the template's packages anew and puts it into the book, which is one change of the template: it is compiled again once, if anything
-    /// in it is different. Whoever asks while a rebuild is under way gets the result of that one. It may take minutes, and the book can be edited meanwhile.
-    public func rebuildPackages() async throws -> PackageBuild {
-        // Before anything is installed, or written for editors.
+    /// in it is different. Whoever asks while a rebuild is under way gets the result of that one. The book can be edited meanwhile. `chosen`: where the packages are installed, if not where the app
+    /// says they are to be (`TemplatePackages`).
+    public func rebuildPackages(installedIn chosen: URL? = nil) async throws -> PackageBuild {
+        // Before anything is written for editors.
         guard !session.isReadOnly else { throw BookError.readOnly }
         if let rebuild { return try await rebuild.value }
-        guard let packages, !isEnded else { throw TemplatePackagesFailure.unavailable("This app cannot install template packages.") }
+        guard let packages, !isEnded else { throw TemplatePackagesFailure.unavailable("This app cannot bundle template packages.") }
         let task = Task { [session, sdk] in
             // An editor's configuration that extends the one there is made from it. What cannot be written is said when the packages are there.
             if let sdk, await session.takesEdits() { _ = await sdk.write(into: session.current.snapshot.folder) }
-            var build = try await packages.build(for: session.current.snapshot.url(of: "template"))
+            var build = try await packages.build(for: session.current.snapshot.url(of: "template"), installedIn: chosen)
             // The book may have been moved meanwhile, or closed: then nothing is written.
             guard await session.takesEdits() else { throw BookError.closed }
             let template = await session.current.snapshot.url(of: "template"), staged = try build.stage(in: template), unwritten = Mutex<[String]>([])

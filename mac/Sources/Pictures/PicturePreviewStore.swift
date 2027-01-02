@@ -1,11 +1,14 @@
 import Foundation
 
-/// The previews of pictures whose original is not a file on this Mac, and the sync proxies (`<userData>/Cache/proxies/<digest>-preview-v1.(jpg|png)`), so that a user of the Electron app
-/// keeps every preview, and either app reads what the other wrote. It is a cache: what `prune` evicts comes again.
+/// The previews of pictures whose original is not a file on this Mac, and the sync proxies (`<userData>/Cache/proxies/<digest>-preview-v1.(jpg|png)`).
+///
+/// **They are data and no cache, whatever the folder is called** (docs/decisions/0021). For a picture whose library, disk or other Mac is away, with sync off, the preview here is all that
+/// this Mac has: a book is laid out and shown with it, and nothing can make it again. So they stay in Application Support, where the system clears nothing. Only `prune` removes some, over
+/// 1 GB, those that were not used for longest, and never one of an open book. Their names are also those of the sync format (`RemoteRecords`).
 ///
 /// A digest names a preview, it does not check one (`PictureDigest`): of a file photo it is the original's.
 final class PicturePreviewStore: Sendable {
-    /// The Electron app's limit, applied when an app starts.
+    /// Applied when an app starts.
     static let maximumStoreBytes = 1024 * 1024 * 1024
     /// Far more than a preview has.
     static let maximumPreviewBytes = 16 * 1024 * 1024
@@ -23,7 +26,8 @@ final class PicturePreviewStore: Sendable {
         Self.excludeFromBackup(self.folder)
     }
 
-    /// What comes again needs no backup, and Application Support is backed up. The folder stays where the Electron app has it. A volume that cannot keep the mark is no failure.
+    /// No backup has them: each use changes their dates (`path`), so up to 1 GB would be copied again and again, and after a restore they come again with the library or the storage they are
+    /// from. A volume that cannot keep the mark is no failure.
     private static func excludeFromBackup(_ folder: URL) {
         var folder = folder
         guard (try? folder.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup != true else { return }

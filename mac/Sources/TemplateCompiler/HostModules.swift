@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowTemplateBundles
 
 /// The modules the app gives every template: they read what the page has put on `globalThis`.
 enum HostModules {

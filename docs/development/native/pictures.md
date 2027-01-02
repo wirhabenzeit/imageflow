@@ -32,8 +32,8 @@ Electron evicts previews at its start without knowing which books are open here.
 **What stays as it is**, because users' books and Lightroom's plugin have it: the locators in `photos.json`; the entries of
 `assets-meta.json`, fields of a newer version included; the revisions, letter for letter (one that came out differently
 would fetch every preview of every book again); the plugin protocol; the preview store
-(`<userData>/Cache/proxies/<digest>-preview-v1.(jpg|png)`, 1 GB, least recently used first); and the names and keys of
-renditions (512 MB), so thumbnails made by Electron are used. The renditions and the originals for print can be made again, so they are in
+(`<userData>/Cache/proxies/<digest>-preview-v1.(jpg|png)`, 1 GB, least recently used first), which is data and no cache
+([0021](../../decisions/0021-what-is-kept-where.md#the-previews-are-not-a-cache)). The keys of renditions (512 MB) are this app's own to change (`PictureRenditions.version`). The renditions and the originals for print can be made again, so they are in
 `~/Library/Caches/<bundle id>/pictures`, which the system may clear and no backup holds; the release build moves the Electron app's `<userData>/Cache/renditions` and
 `Cache/originals` there once (`PictureLibraries.ofApp`). An app that was given `--user-data`, and every check, keeps them in that folder. `Tests/PicturesTests/Fixtures`
 holds what the Electron app's own code wrote, and stays as it is.
@@ -271,7 +271,7 @@ as files. The app reads the libraries itself, one set for all its windows: see
 - **Access.** A change of the status has the previews fetched again. A book with Photos pictures asks for access once per run when the status
   is not determined; "Allow Access to Photos…" in the strip's menu asks again, or opens System Settings when the user
   declined. Denied shows the same problem text as the Electron app.
-- **Previews** are in the store that the Electron app uses (`<userData>/Cache/proxies`, also for disposable copies). Those a book lacks are fetched in the
+- **Previews** are in `<userData>/Cache/proxies`, also for disposable copies. Those a book lacks are fetched in the
   background (status bar: "Loading previews n of m…"), and the sheets that show them are drawn again as they arrive. Retry clears failed requests.
   Pictures whose provider is not ready show a loading state in the strip (`AssetItem.isPending`). While the user is editing
   in the page (an open inline text, crop, element or parameter editor, or a spread being dragged: the page tells the app, event

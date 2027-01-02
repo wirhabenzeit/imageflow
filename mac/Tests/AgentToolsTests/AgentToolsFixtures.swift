@@ -6,7 +6,7 @@ import ImageFlowAgents
 import ImageFlowBookCore
 import ImageFlowConcurrency
 import ImageFlowEditing
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 @testable import ImageFlowPictures
 
 /// What `work` returns. A test that is right has it soon; one that is wrong fails here instead of hanging.

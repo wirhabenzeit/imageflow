@@ -1,18 +1,34 @@
-// The target ImageFlowCEFHelper, in all configurations: the one program of Chromium's five helper apps (Sources/Editor/CEF/Helper.mm), which mac/bundle.sh copies into each
-// of them. Whether it is optimized and has a dSYM is as in the app (Profile and Release.xcconfig).
+// The five apps that Chromium runs its processes in, in all configurations. They are one program, which the target ImageFlowCEFHelper compiles (CEFHelperCode.xcconfig) and each of the five
+// links, and differ in their name and ID alone. A target has the name of its app. Whether they are optimized and have a dSYM is as in the app (Profile and Release.xcconfig).
 
-// One name for the program and its debug information, whichever helper app it runs in: they are found by their UUID, which all copies have.
-PRODUCT_NAME = ImageFlow Helper
-// mac/identity.mjs names the helper apps. The program itself has no property list.
-PRODUCT_BUNDLE_IDENTIFIER =
-INFOPLIST_FILE =
+PRODUCT_NAME = $(TARGET_NAME)
+// The app's and the kind of process: Chromium asks for an app by its file name, and macOS tells them apart by the ID.
+PRODUCT_BUNDLE_IDENTIFIER = $(inherited).helper$(IMAGEFLOW_HELPER_$(TARGET_NAME:c99extidentifier))
+IMAGEFLOW_HELPER_ImageFlow_Helper =
+IMAGEFLOW_HELPER_ImageFlow_Helper__GPU_ = GPU
+IMAGEFLOW_HELPER_ImageFlow_Helper__Renderer_ = Renderer
+IMAGEFLOW_HELPER_ImageFlow_Helper__Plugin_ = Plugin
+IMAGEFLOW_HELPER_ImageFlow_Helper__Alerts_ = Alerts
+INFOPLIST_FILE = Sources/Editor/CEF/Helper-Info.plist
+INFOPLIST_PREPROCESS = NO
+GENERATE_PKGINFO_FILE = NO
 
-// Nothing of the app's but the browser's framework.
+// Nothing of the app's but the browser's framework. Its library says that it is found as seen from the app's program, and a helper is three folders deeper: mac/bundle.sh makes a
+// description of it for the linker that says so.
 SWIFT_OBJC_BRIDGING_HEADER =
-OTHER_LDFLAGS = -framework "Chromium Embedded Framework" -framework Foundation
-FRAMEWORK_SEARCH_PATHS = $(SRCROOT)/../.build/cef/Release
+FRAMEWORK_SEARCH_PATHS = $(SRCROOT)/../.build/cef/for-helpers
 LD_RUNPATH_SEARCH_PATHS =
+// The linker makes the UUID of a program from its name too, and from where its objects are. With one name for the five, and debug information in the library alone, they have one UUID, by
+// which the debug information of any of them is that of all (ImageFlow Helper.dSYM, mac/build.sh).
+OTHER_CFLAGS = -g0
+OTHER_LDFLAGS = -framework "Chromium Embedded Framework" -framework Foundation -lc++ -Wl,-final_output,"ImageFlow Helper"
 
-// It is copied into other bundles, so it has to be whole, and an archive has it only within the app.
+// Signed ad hoc as what it says to be, without what Xcode adds for its debugger. mac/sign.mjs signs it again for a release.
+CODE_SIGNING_ALLOWED = YES
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
+
+// It is within the app alone, whole.
 ENABLE_DEBUG_DYLIB = NO
 SKIP_INSTALL = YES

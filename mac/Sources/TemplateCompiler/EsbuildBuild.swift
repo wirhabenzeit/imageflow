@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowTemplateBundles
 
 /// One build as esbuild is asked for it, and the answers to what it asks on the way. Knows nothing of how the two are
 /// connected.

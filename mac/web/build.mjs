@@ -1,9 +1,9 @@
 // Builds everything that the pages of the app load, into one folder that belongs to one build of the app:
-//   node mac/web/build.mjs --out FOLDER [--release]
+//   node mac/web/build.mjs --out FOLDER [--release] [--dependencies LIST]
 // It has a document for each page (`pages`), what they load in assets/, and pages.json, which says for each page what that is (`manifestOf`). A page of the app is opened by the name of its
 // document, and none finds out from its address what it is. With `--release` the page of the sheet has no `window.__imageflowSheetTest`, with which the checks (mac/checks) read it
 // (sheet/testHook.ts).
-// mac/bundle.sh gives the scratch folder of its target and configuration in DerivedData, so a development build and a release build that run at the same time share no file.
+// LIST is the files it was made from (mac/dependencies.mjs), for Xcode. mac/bundle.sh gives the scratch folder of its target and configuration in DerivedData, so a development build and a release build that run at the same time share no file.
 // Beside the folder is FOLDER.json: what it was made from and what is in it. While neither has changed, nothing is built: a change of Swift alone costs only the comparison.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -11,6 +11,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { writeDependencies } from '../dependencies.mjs';
 
 const file = (name) => fileURLToPath(new URL(name, import.meta.url));
 const root = file('../../');
@@ -103,8 +104,15 @@ export async function buildPages(out, { release = false } = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { values } = parseArgs({ options: { out: { type: 'string' }, release: { type: 'boolean', default: false } } });
-  if (!values.out) { console.error('Usage: node mac/web/build.mjs --out FOLDER [--release]'); process.exit(2); }
-  const built = await buildPages(resolve(values.out), values);
+  const { values } = parseArgs({ options: { out: { type: 'string' }, release: { type: 'boolean', default: false }, dependencies: { type: 'string' } } });
+  if (!values.out) { console.error('Usage: node mac/web/build.mjs --out FOLDER [--release] [--dependencies LIST]'); process.exit(2); }
+  const out = resolve(values.out);
+  let built = await buildPages(out, values);
+  // No FOLDER.json: a source was saved during the build. Xcode would take the state of now for what was built, so it is built once more.
+  while (!existsSync(out + '.json')) built = await buildPages(out, values);
+  if (values.dependencies) {
+    const { imported } = JSON.parse(await readFile(out + '.json', 'utf8'));
+    await writeDependencies(values.dependencies, [import.meta.filename, 'mac/dependencies.mjs', ...sourceFolders, ...settings, ...imported]);
+  }
   console.log(built ? 'Built the pages of the app: ' + values.out : 'The pages of the app are up to date: ' + values.out);
 }

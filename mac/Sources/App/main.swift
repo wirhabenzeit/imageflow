@@ -3,7 +3,6 @@ import ImageFlowAgentLink
 import ImageFlowAppSupport
 import ImageFlowOpenBook
 import ImageFlowSyncCloudKit
-import ImageFlowSyncSetup
 import ImageFlowUI
 
 /// Where the app keeps what is only of this run. `mac/run.mjs` and the checks pass it: `--work DIR`.
@@ -101,7 +100,7 @@ let options = LaunchOptions(launchArguments, isRelease: false)
 let services = run.isCheck ? AppServices.check(run, launch: documentLaunch, options: options) : .live(run, launch: documentLaunch, options: options)
 #endif
 // Which one is chosen in Settings, and is read once.
-let engine = makeEditorEngine(webKit: NativeSettings(userData: documentLaunch.settings).showsBooksWithWebKit)
+let engine = makeEditorEngine(webKit: services.settings.showsBooksWithWebKit)
 var startFailure: String?
 // CEF must hook NSApplication before it is first used.
 do { try engine.start() } catch { startFailure = error.localizedDescription }

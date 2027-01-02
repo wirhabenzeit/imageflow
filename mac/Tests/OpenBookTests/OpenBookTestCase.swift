@@ -5,7 +5,7 @@ import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowEditing
 import ImageFlowOpenBook
-@testable import ImageFlowTemplateCompiler
+@testable import ImageFlowTemplateBundles
 import XCTest
 
 /// A book that is open without a window, a compiler or a browser, as on an iPad: it has the template as it was compiled elsewhere.

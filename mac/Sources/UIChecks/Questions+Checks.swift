@@ -80,6 +80,22 @@ public extension BookTrustState {
     }
 }
 
+public extension PackageInstallationState {
+    var texts: [String] { [Self.message] + (isAskedAgain ? [Self.missing] : []) + [Self.intro, command, Self.hint] }
+    var buttonTitles: [String] { ["Copy Command", "Choose Folder…", "Cancel", "Rebuild"] }
+
+    @discardableResult
+    func press(title: String) -> Bool {
+        switch title {
+        case "Copy Command": copy(); return true
+        case "Choose Folder…": answer(.choose); return true
+        case "Cancel": answer(.cancel); return true
+        case "Rebuild": answer(.rebuild); return true
+        default: return false
+        }
+    }
+}
+
 public extension ConversionQuestionState {
     var texts: [String] { [message, detail, aboutCopy] }
     var buttonTitles: [String] { answers.map(\.rawValue) }

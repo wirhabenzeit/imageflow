@@ -3,6 +3,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowConcurrency
+import ImageFlowSettings
 import ImageFlowSync
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup

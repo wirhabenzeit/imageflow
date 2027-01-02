@@ -349,7 +349,7 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 
 | | |
 | --- | --- |
-| `NativeSettings` | `preferences.json` in the folder of `--user-data`: `agentAccess`, `sync` (`{"kind":"folder","path":…}` or `{"kind":"icloud"}`; absent is off), `formerSync`, the last five storages before, and `syncAutomatically` and `keepOriginals`, which are only there when turned off. Other keys are kept. |
+| `NativeSettings` (`Sources/Settings`) | `sync` (`{"kind":"folder","path":…}` or `{"kind":"icloud"}`; absent is off) and `formerSync`, the last five storages before, in `preferences.json` in the folder of `--user-data`, where other keys are kept; `syncAutomatically` and `keepOriginals`, which are only there when turned off, in the user's defaults ([0021](../../decisions/0021-what-is-kept-where.md)). |
 | `SyncConnection` | The storage of a setting, or why there is none. |
 | `SyncWords`, `SyncOffers` | A `BookSyncStatus` as label, tooltip and what a click does; which commands File → Sync offers. |
 | `ConflictChoices`, `ConflictWords` | What is chosen for a divergence: a side for each conflict, by name; and what the sheet says. |

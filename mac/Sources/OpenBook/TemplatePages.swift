@@ -4,7 +4,7 @@ import ImageFlowBookPages
 import ImageFlowBookCheck
 import ImageFlowConcurrency
 import ImageFlowPageChannel
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// What the template of an open book declares, read in a hidden page of the app from the bundle that Swift compiled (`DeclarationsPage`). It is read once for each
 /// state of the template: an edit of the book reads nothing. The rules are made before the book is open, so whoever asks before `begin` waits for it.

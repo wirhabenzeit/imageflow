@@ -7,6 +7,7 @@ import ImageFlowAgents
 import ImageFlowBookCore
 import ImageFlowAppSupport
 import ImageFlowEditing
+import ImageFlowSettings
 import ImageFlowSyncSetup
 import ImageFlowUI
 import ImageFlowSyncSchedule
@@ -28,7 +29,7 @@ class AgentsTestCase: AppTestCase {
         try FileManager.default.createDirectory(at: userData, withIntermediateDirectories: true)
         let made = AppTemplates(userData, engine: try XCTUnwrap(controller.setup).engine, caches: services.caches, trash: services.trashTemplate)
         templates = made
-        agents = AgentAccess(userData, controller) { made }
+        agents = AgentAccess(userData, .ofApp(userData), controller) { made }
     }
     override func tearDown() async throws {
         if let agents {
@@ -385,7 +386,7 @@ final class AgentsAppTests: AgentsTestCase {
         let old = try await ask("get_authoring_context").fields["sdk"] as? [String: Any]
         XCTAssertEqual(old?["snapshot"] as? String, "stale")
         XCTAssertEqual((old?["notice"] as? String)?.contains("rebuild_dependencies"), true)
-        // One without packages: npm would go to the internet for the starter's.
+        // One without packages: those of the starter somebody would have to install first.
         try repositoryText("docs/examples/minimal.tsx").write(to: template(document), atomically: true, encoding: .utf8)
         let rebuilt = try await ask("rebuild_dependencies").fields
         XCTAssertEqual(rebuilt["state"] as? String, "ready", "\(rebuilt)")
@@ -756,7 +757,7 @@ private extension AgentsTestCase {
     }
     /// Settings over the test's own access.
     func settingsWindow() throws -> SettingsWindow {
-        let setup = try XCTUnwrap(controller.setup), sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncTiming(), compiled: services.caches.compiledTemplates) { [templates] in templates! }
+        let setup = try XCTUnwrap(controller.setup), sync = AppSync(userData, .ofApp(userData), engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncTiming(), compiled: services.caches.compiledTemplates) { [templates] in templates! }
         let made = SettingsWindow(agents, sync, AppUpdates(NativeSettings.ofApp(userData), services.updates).state, userData: userData, pictures: nil, isShowingBooksWithWebKit: false, services: services)
         (self.sync, settings) = (sync, made)
         return made

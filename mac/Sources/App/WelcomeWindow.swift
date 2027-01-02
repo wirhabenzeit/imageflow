@@ -38,7 +38,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
         }
         let content = WelcomeContentView(state: state, icon: NSImage(named: NSImage.applicationIconName).map(Image.init(nsImage:))).overlay(alignment: .bottomTrailing) { UpdateNoticeView(state: updates) }
         fillWindow(with: content, size: NSSize(width: 800, height: 470), minSize: NSSize(width: 660, height: 420), savedAs: services.preferences.frameName("WelcomeWindow"))
-        recents.onChange = { [weak self] in self?.look() }
+        recents.onChange { [weak self] in self?.look() }
         synced.onChange { [weak self] in self?.show() }
         synced.app.onChange { [weak self] in if self?.window?.isVisible == true { self?.synced.refresh() } }
     }
@@ -175,8 +175,5 @@ final class RecentsMenu: NSObject, NSMenuDelegate {
             }
         }
     }
-    @objc private func clear(_ item: NSMenuItem) {
-        recents?.clear()
-        (NSDocumentController.shared as? BookDocumentController)?.clearSystemRecents()
-    }
+    @objc private func clear(_ item: NSMenuItem) { recents?.clear() }
 }

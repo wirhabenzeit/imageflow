@@ -1,29 +1,21 @@
-// What a bundle says of itself in its Info.plist: which app it is, its version, the key of its updates, and which documents are its own. For mac/bundle.sh, after Xcode has made the
-// property lists of the app and its extension: their ID and versions are build settings (mac/Config), which this holds to what they have to be. It writes what Xcode has not.
-//   node mac/identity.mjs CONTENTS development|release
-// A development build stays an app of its own (ch.wirhabenzeit.imageflow.native), which imports the document types and ranks behind their owner; it has the app's icon,
-// so that the Dock and what macOS asks about it show which app it is. A release build is
+// What a bundle has to say of itself in its Info.plist: which app it is, its version, and which documents are its own. The project says it (mac/Info.plist and mac/Config); this is what
+// the signing and the checks hold an app to, and tests/mac-project.test.ts the project. It writes nothing into a build.
+// A development build stays an app of its own (ch.wirhabenzeit.imageflow.native), which imports the document types and ranks behind their owner. All else is as in a release, which is
 // ImageFlow: the ID, types, icons, copyright and category of the Electron app that it replaces.
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { updatePublicKey } from './update-key.mjs';
-
-const root = fileURLToPath(new URL('../', import.meta.url));
 
 // What macOS knows ImageFlow by. The Electron app had the same, whose place a release build takes: with another
 // ID or other types it would be another app, without the user's settings and documents.
 export const bundleId = 'ch.wirhabenzeit.imageflow';
-export const category = 'public.app-category.photography';
+const category = 'public.app-category.photography';
 // The copyright holder as LICENSE names it.
 export const copyright = '© 2026 the ImageFlow authors';
 // macOS 26 and later show the layered Icon Composer icon from Assets.car; earlier versions use ImageFlow.icns.
-export const bundleIcons = { CFBundleIconFile: 'ImageFlow.icns', CFBundleIconName: 'ImageFlow' };
+const bundleIcons = { CFBundleIconFile: 'ImageFlow.icns', CFBundleIconName: 'ImageFlow' };
 /** The files in resources/ that these names stand for. */
 export const iconFiles = ['ImageFlow.icns', 'ImageFlowBook.icns', 'ImageFlowTemplate.icns', 'Assets.car'];
 
-export const documentTypeDeclarations = [{
+const documentTypeDeclarations = [{
   UTTypeIdentifier: 'ch.wirhabenzeit.imageflow.book',
   UTTypeDescription: 'ImageFlow Book',
   UTTypeConformsTo: ['com.apple.package'],
@@ -34,13 +26,13 @@ export const documentTypeDeclarations = [{
   UTTypeConformsTo: ['public.zip-archive', 'public.data'],
   UTTypeTagSpecification: { 'public.filename-extension': ['imageflow-template'] },
 }];
-export const documentTypes = [{
-  CFBundleTypeName: 'ImageFlow Book', CFBundleTypeRole: 'Editor', LSHandlerRank: 'Owner',
+const documentTypes = [{
+  CFBundleTypeName: 'ImageFlow Book', CFBundleTypeRole: 'Editor', NSDocumentClass: 'BookDocument',
   LSItemContentTypes: ['ch.wirhabenzeit.imageflow.book'], LSTypeIsPackage: true,
   CFBundleTypeIconFile: 'ImageFlowBook.icns',
 }, {
   // Opening a template file imports it into the template library.
-  CFBundleTypeName: 'ImageFlow Template', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Owner',
+  CFBundleTypeName: 'ImageFlow Template', CFBundleTypeRole: 'Viewer',
   LSItemContentTypes: ['ch.wirhabenzeit.imageflow.template'], CFBundleTypeIconFile: 'ImageFlowTemplate.icns',
 }];
 
@@ -65,58 +57,20 @@ export const helperId = (app, suffix) => app + '.helper' + suffix.replace(/[^a-z
 export const thumbnailExtensionId = (app) => app + '.thumbnail';
 export const thumbnailExtension = 'PlugIns/ImageFlowThumbnail.appex';
 
-// Books are documents of the app.
-const documents = documentTypes.map((type) => type.CFBundleTypeRole === 'Editor' ? { ...type, NSDocumentClass: 'BookDocument' } : type);
-// A development build only imports the types and ranks behind their owner: else a build of a checkout could be what a book opens in from the Finder.
-const importedDocuments = documents.map(({ CFBundleTypeIconFile, ...type }) => ({ ...type, LSHandlerRank: 'Alternate' }));
-
 export function identity(configuration, version) {
-  if (configuration === 'development') {
-    return { CFBundleIdentifier: developmentId, CFBundleShortVersionString: version, CFBundleVersion: '1', ...bundleIcons,
-      CFBundleDocumentTypes: importedDocuments, UTImportedTypeDeclarations: documentTypeDeclarations, UTExportedTypeDeclarations: undefined };
-  }
-  if (configuration !== 'release') throw new Error('Choose development or release, not ' + configuration);
+  const isRelease = configuration === 'release';
+  if (!isRelease && configuration !== 'development') throw new Error('Choose development or release, not ' + configuration);
   return {
-    CFBundleIdentifier: bundleId, CFBundleShortVersionString: version, CFBundleVersion: buildNumber(version),
+    CFBundleIdentifier: isRelease ? bundleId : developmentId, CFBundleShortVersionString: version, CFBundleVersion: isRelease ? buildNumber(version) : '1',
     NSHumanReadableCopyright: copyright, LSApplicationCategoryType: category, ...bundleIcons,
-    CFBundleDocumentTypes: documents,
-    UTExportedTypeDeclarations: documentTypeDeclarations,
-    UTImportedTypeDeclarations: undefined,
+    // A development build only imports the types and ranks behind their owner: else a build of a checkout could be what a book opens in from the Finder.
+    CFBundleDocumentTypes: documentTypes.map((type) => ({ ...type, LSHandlerRank: isRelease ? 'Owner' : 'Alternate' })),
+    UTExportedTypeDeclarations: isRelease ? documentTypeDeclarations : undefined,
+    UTImportedTypeDeclarations: isRelease ? undefined : documentTypeDeclarations,
   };
-}
-
-/** What Xcode writes from its build settings. */
-export const builtKeys = ['CFBundleIdentifier', 'CFBundleShortVersionString', 'CFBundleVersion'];
-/** Throws unless the property list that Xcode made has these. */
-export function verifyBuilt(plist, values) {
-  const built = readPlist(plist);
-  for (const key of builtKeys) {
-    if (built[key] !== values[key]) throw new Error(`${plist} has the ${key} ${built[key]}, and it has to be ${values[key]} (mac/Config; node scripts/generate-version.mjs)`);
-  }
 }
 
 const readPlist = (plist) => JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' }));
 const writePlist = (plist, values) => execFileSync('plutil', ['-convert', 'xml1', '-o', plist, '-'], { input: JSON.stringify(values) });
 /** Sets these keys of a property list, and removes those that are undefined. */
 export const setKeys = (plist, values) => writePlist(plist, { ...readPlist(plist), ...values });
-
-/** All that the app of one of Chromium's helpers says of itself. Xcode makes no property list for them: each has the one program that the project builds (mac/bundle.sh). `app`: that of the app. */
-export function helperInfo(app, suffix) {
-  const name = 'ImageFlow Helper' + suffix;
-  return { CFBundleIdentifier: helperId(app.CFBundleIdentifier, suffix), CFBundleShortVersionString: app.CFBundleShortVersionString, CFBundleVersion: app.CFBundleVersion, CFBundleExecutable: name,
-    CFBundleName: name, CFBundlePackageType: 'APPL', LSMinimumSystemVersion: app.LSMinimumSystemVersion, LSUIElement: true, NSHighResolutionCapable: true };
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [contents, configuration] = process.argv.slice(2);
-  const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')), values = identity(configuration, version);
-  const info = join(contents, 'Info.plist'), about = join(contents, thumbnailExtension, 'Contents/Info.plist');
-  verifyBuilt(info, values);
-  verifyBuilt(about, { ...values, CFBundleIdentifier: thumbnailExtensionId(values.CFBundleIdentifier) });
-  const added = Object.fromEntries(Object.entries(values).filter(([key]) => !builtKeys.includes(key)));
-  setKeys(info, { ...added, SUPublicEDKey: updatePublicKey(configuration) });
-  const app = readPlist(info);
-  for (const suffix of helperSuffixes) writePlist(join(contents, 'Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), helperInfo(app, suffix));
-  await mkdir(join(contents, 'Resources'), { recursive: true });
-  for (const file of iconFiles) await copyFile(join(root, 'resources', file), join(contents, 'Resources', file));
-}

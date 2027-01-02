@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBookCore
 import ImageFlowConcurrency
 @testable import ImageFlowOpenBook
-@testable import ImageFlowTemplateCompiler
+@testable import ImageFlowTemplateBundles
 import XCTest
 
 /// A book whose compiled template is missing, or is of the template before, where nothing can compile one (#588, #816). `PrecompiledTemplateTests` has which bundles count.

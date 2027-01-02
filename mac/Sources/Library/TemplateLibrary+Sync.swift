@@ -1,6 +1,6 @@
 import Foundation
 import ImageFlowBookCore
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// The imported templates of this Mac, for sync. What is missing here is removed on the other Macs, too, so it has to be told from what could only not be read.
 struct LibraryStock: Sendable {

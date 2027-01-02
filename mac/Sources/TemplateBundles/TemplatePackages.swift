@@ -1,12 +1,11 @@
 import Foundation
 
-/// Makes the saved bundle of the packages a template imports (`template/vendor/`, docs/decisions/0006-template-capabilities.md) anew from its `package.json`.
-/// Only when somebody asks: a book is always drawn from the bundle it has. How the packages are got is the implementation's business: on the Mac the
-/// user's npm (`NpmTemplatePackages`). A platform without one has none.
+/// Makes the saved bundle of the packages a template imports (`template/vendor/`, docs/decisions/0006-template-capabilities.md) anew from packages that are installed.
+/// Only when somebody asks: a book is always drawn from the bundle it has, and needs none of this. On the Mac `InstalledTemplatePackages` does it. A platform without a compiler has none.
 public protocol TemplatePackages: Sendable {
-    /// `template` is the folder `template/` of a book, which is only read. Throws `TemplatePackagesFailure`, or `TemplateCompileError` for a template whose
-    /// imports cannot be read.
-    func build(for template: URL) async throws -> PackageBuild
+    /// `template` is the folder `template/` of a book, which is only read. `chosen` is where its packages are installed; nil: where the app says they are to be. Throws
+    /// `TemplatePackagesFailure`, or `TemplateCompileError` for a template whose imports cannot be read.
+    func build(for template: URL, installedIn chosen: URL?) async throws -> PackageBuild
 }
 
 /// What a rebuild puts into `template/`.
@@ -21,15 +20,13 @@ public struct PackageBuild: Equatable, Sendable {
     public var imports: [String]
     /// Imports without type declarations.
     public var untyped: [String]
-    /// Nothing was installed: an earlier installation was there, or none is needed.
-    public var isReused: Bool
     /// What the rebuild did not write into the book beside the bundle, in sentences (`AuthoringSDK.write`).
     public var unwritten: [String] = []
 
     public init(vendor: [String: Data] = [:], lockfile: Data? = nil, editorConfiguration: Data? = nil, packages: [String: String] = [:], imports: [String] = [],
-                untyped: [String] = [], isReused: Bool = true) {
+                untyped: [String] = []) {
         (self.vendor, self.lockfile, self.editorConfiguration, self.packages) = (vendor, lockfile, editorConfiguration, packages)
-        (self.imports, self.untyped, self.isReused) = (imports, untyped, isReused)
+        (self.imports, self.untyped) = (imports, untyped)
     }
 
     /// Whether `vendor/` holds this very bundle. Then it stays: replaced by the same files the book would be loaded again for nothing.
@@ -93,15 +90,30 @@ public struct PackageBuild: Equatable, Sendable {
     }
 }
 
+/// What its author is to do before the packages of a template can be bundled.
+public struct PackageInstallation: Equatable, Sendable {
+    /// Where the packages are to be, outside the book.
+    public var folder: URL
+    /// For a terminal. It needs Node.js, which the app does not.
+    public var command: String
+    public init(folder: URL, command: String) { (self.folder, self.command) = (folder, command) }
+}
+
 public enum TemplatePackagesFailure: Error, Equatable, Sendable, LocalizedError {
-    /// This app or this computer cannot get packages.
+    /// This app cannot bundle packages.
     case unavailable(String)
-    /// Getting them, or making the bundle of them, failed.
+    /// Nobody has installed them, or not those that `package.json` lists now.
+    case notInstalled(PackageInstallation)
+    /// Making the bundle failed.
     case failed(String)
     /// `package.json` does not say what is needed.
     case invalid(String)
 
     public var errorDescription: String? {
-        switch self { case .unavailable(let message), .failed(let message), .invalid(let message): return message }
+        switch self {
+        case .unavailable(let message), .failed(let message), .invalid(let message): return message
+        case .notInstalled(let installation):
+            return "ImageFlow bundles the packages of a template, but does not install them. Run this command in a terminal, which needs Node.js, and then rebuild again:\n" + installation.command
+        }
     }
 }

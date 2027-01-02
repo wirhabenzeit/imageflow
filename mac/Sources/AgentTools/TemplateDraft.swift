@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// Changed and new files of a template that an agent has put into a folder of the book's `inbox/`, for one check. They are laid out as in `template/` and stand in for its files there,
 /// while the book and its template stay as they are.

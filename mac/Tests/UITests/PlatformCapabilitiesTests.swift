@@ -1,6 +1,7 @@
 #if os(macOS)
 import ImageFlowPictures
 import AppKit
+import ImageFlowSettings
 import ImageFlowUIChecks
 #endif
 @testable import ImageFlowBookCore

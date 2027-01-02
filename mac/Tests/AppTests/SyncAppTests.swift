@@ -591,7 +591,7 @@ private extension SyncAppTests {
     func launch() {
         let usual = usual!, templates = AppTemplates(userData, engine: usual.engine, caches: usual.caches, trash: trash(in: userData))
         self.templates = templates
-        sync = AppSync(userData, engine: usual.engine, locations: usual.locations, pictures: usual.pictures, timing: Self.timing, compiled: usual.caches.compiledTemplates) { templates }
+        sync = AppSync(userData, .ofApp(userData), engine: usual.engine, locations: usual.locations, pictures: usual.pictures, timing: Self.timing, compiled: usual.caches.compiledTemplates) { templates }
         controller.start(DocumentSetup(engine: usual.engine, work: usual.work, locations: usual.locations, areCopies: usual.areCopies, pictures: usual.pictures, sync: sync, windows: usual.windows, caches: usual.caches, changesPages: nil, recents: usual.recents, drafts: usual.drafts, patience: usual.patience))
         sync.start()
     }
@@ -702,7 +702,7 @@ private extension SyncAppTests {
     // MARK: Agents
 
     func connectAgent() throws {
-        let agents = AgentAccess(userData, controller) { [templates] in templates! }
+        let agents = AgentAccess(userData, .ofApp(userData), controller) { [templates] in templates! }
         self.agents = agents
         try agents.set(true)
         XCTAssertNil(agents.problem)
@@ -862,7 +862,7 @@ private final class OtherLibrary {
     init(_ userData: URL, _ setup: DocumentSetup, trash: @escaping @Sendable (URL) throws -> Void) {
         let templates = AppTemplates(userData, engine: setup.engine, caches: setup.caches, trash: trash)
         (self.userData, self.templates) = (userData, templates)
-        sync = AppSync(userData, engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncAppTests.timing, compiled: setup.caches.compiledTemplates) { templates }
+        sync = AppSync(userData, .ofApp(userData), engine: setup.engine, locations: setup.locations, pictures: nil, timing: SyncAppTests.timing, compiled: setup.caches.compiledTemplates) { templates }
         sync.start()
     }
     func choose(_ folder: URL) async throws { try sync.choose(.folder(folder)) }

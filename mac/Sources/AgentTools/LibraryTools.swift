@@ -4,7 +4,7 @@ import ImageFlowAgents
 import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowLibrary
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 import Synchronization
 
 /// The tools for the template library: agents list it, read what is in it, and save the template of an open book into it. They answer with results where the Templates

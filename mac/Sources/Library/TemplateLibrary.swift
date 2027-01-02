@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBookCore
 import ImageFlowBook
 import ImageFlowConcurrency
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 
 /// The templates a book can be made from: those of the app, and those that the user has imported, in the folder that the Electron app has them in. A book copies its
 /// template when it is made, so nothing here is read while a book is shown, and removing or replacing one never changes a book.

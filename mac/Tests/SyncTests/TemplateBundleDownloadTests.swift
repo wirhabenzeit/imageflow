@@ -2,7 +2,7 @@ import XCTest
 @testable import ImageFlowBook
 @testable import ImageFlowSync
 @testable import ImageFlowSyncCloudKit
-@testable import ImageFlowTemplateCompiler
+@testable import ImageFlowTemplateBundles
 
 /// A book that is downloaded brings its compiled template, so that a device without a compiler shows it before it has ever synced.
 final class TemplateBundleDownloadTests: EngineTestCase {

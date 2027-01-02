@@ -6,7 +6,7 @@ import ImageFlowBookCheck
 import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowConcurrency
-import ImageFlowTemplateCompiler
+import ImageFlowTemplateBundles
 import ImageFlowPageChannel
 import XCTest
 
@@ -435,11 +435,11 @@ final class CheckBookTests: AgentToolsTestCase {
 
     func testARebuildOfThePackagesAndTheDeclarationsForEditors() async throws {
         let book = try await open(), asked = RebuildDependenciesArguments(project: book.handle)
-        book.window.packages = { PackageBuild(vendor: ["manifest.json": Data()], lockfile: Data("{}".utf8), packages: ["b": "2", "a": "1"], imports: ["a", "b"], untyped: ["b"], isReused: false) }
+        book.window.packages = { PackageBuild(vendor: ["manifest.json": Data()], lockfile: Data("{}".utf8), packages: ["b": "2", "a": "1"], imports: ["a", "b"], untyped: ["b"]) }
         let done = try await book.call { try await $0.rebuildPackages(asked) }.get()
         XCTAssertEqual(done.state, .ready)
         XCTAssertEqual(done.packages, ["a": "1", "b": "2"])
-        XCTAssertEqual([done.reused, done.lockfileUpdated, done.leftoverNodeModules], [false, true, false])
+        XCTAssertEqual([done.reused, done.lockfileUpdated, done.leftoverNodeModules], [true, true, false])
         XCTAssertEqual(done.notice, "Saved the bundle in template/vendor/ and refreshed generated authoring types and agent references; the book renders it now. Run check_book.")
         book.window.packages = {
             var build = PackageBuild()
@@ -449,15 +449,20 @@ final class CheckBookTests: AgentToolsTestCase {
         let partly = try await book.call { try await $0.rebuildPackages(asked) }.get()
         XCTAssertEqual(partly.state, .ready)
         XCTAssertEqual(partly.notice, "Saved the bundle in template/vendor/; the book renders it now. Run check_book. The skill was left.")
-        for (failure, code) in [(TemplatePackagesFailure.unavailable("No npm"), "NPM_UNAVAILABLE"), (.failed("404"), "NPM_FAILED"), (.invalid("No package.json"), "PACKAGE_INVALID")] {
+        for (failure, code) in [(TemplatePackagesFailure.unavailable("No esbuild"), "AUTHORING_FAILED"), (.failed("No such file"), "PACKAGES_FAILED"), (.invalid("No package.json"), "PACKAGE_INVALID")] {
             book.window.packages = { throw failure }
             let refusal = try await book.call { try await $0.rebuildPackages(asked) }.refusal
             XCTAssertEqual(refusal, AgentFailure(code, failure.localizedDescription))
         }
+        // The agent runs the command itself.
+        book.window.packages = { throw TemplatePackagesFailure.notInstalled(PackageInstallation(folder: URL(fileURLWithPath: "/there"), command: "cd '/there' && npm install")) }
+        let missing = try await book.call { try await $0.rebuildPackages(asked) }.refusal
+        XCTAssertEqual(missing?.code, "PACKAGES_NOT_INSTALLED")
+        XCTAssertEqual(missing?.message.hasSuffix("call rebuild_dependencies again:\ncd '/there' && npm install"), true)
         book.window.packages = { throw BookError.readOnly }
         let unwritable = try await book.call { try await $0.rebuildPackages(asked) }.refusal
         XCTAssertEqual(unwritable?.code, "READ_ONLY")
-        // npm goes on, and the next call asks for the same.
+        // Bundling goes on, and the next call asks for the same.
         book.window.packages = {
             try await Task.sleep(for: .seconds(60))
             return PackageBuild()
